@@ -1,0 +1,16 @@
+fastapi
+uvicorn
+pydantic
+python-dotenv
+google-generativeai
+wikipedia
+SpeechRecognition
+pyttsx3
+pyaudio
+requests
+certifi
+charset-normalizer
+pyjokes
+pyautogui
+Pillow
+mss

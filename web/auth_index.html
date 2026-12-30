@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jarvis AI</title>
+    
+    <!-- Fonts & Icons -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Markdown & Highlighting -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+
+    <style>
+        :root {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #1e3a8a, #020617);
+            --glass-bg: rgba(15, 23, 42, 0.6);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --primary: #38bdf8;
+            --primary-hover: #0ea5e9;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --user-bubble: #2563eb;
+            --bot-bubble: rgba(30, 41, 59, 0.8);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-gradient);
+            background-color: #020617; /* Fallback */
+            color: var(--text-main);
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        /* Auth Modal */
+        #settings-modal {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            backdrop-filter: blur(8px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            transition: opacity 0.3s ease;
+        }
+
+        .modal-content {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            padding: 2rem;
+            border-radius: 16px;
+            width: 90%;
+            max-width: 400px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            text-align: center;
+        }
+
+        .modal-content h2 {
+            margin-bottom: 0.5rem;
+            font-weight: 500;
+            color: var(--primary);
+        }
+
+        .auth-tabs {
+            display: flex;
+            margin-bottom: 1.5rem;
+            border-bottom: 1px solid var(--glass-border);
+        }
+
+        .auth-tab {
+            flex: 1;
+            padding: 10px;
+            cursor: pointer;
+            color: var(--text-muted);
+            font-weight: 500;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+        }
+
+        .auth-tab.active {
+            color: var(--primary);
+            border-bottom-color: var(--primary);
+        }
+
+        .auth-section {
+            display: none;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .auth-section.active {
+            display: flex;
+        }
+
+        .auth-input {
+            width: 100%;
+            padding: 12px 16px;
+            border-radius: 8px;
+            border: 1px solid var(--glass-border);
+            background: rgba(0,0,0,0.3);
+            color: white;
+            font-family: monospace;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .auth-input:focus {
+            border-color: var(--primary);
+        }
+
+        .auth-btn {
+            background: var(--primary);
+            color: #0f172a;
+            border: none;
+            padding: 10px 24px;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+            margin-top: 8px;
+        }
+
+        .auth-btn:hover {
+            background: var(--primary-hover);
+            transform: translateY(-1px);
+        }
+
+        .auth-btn.secondary {
+            background: rgba(255,255,255,0.1);
+            color: var(--text-main);
+        }
+
+        .auth-btn.secondary:hover {
+            background: rgba(255,255,255,0.2);
+        }
+
+        /* App Container */
+        .app-container {
+            width: 100%;
+            max-width: 1000px;
+            height: 90vh;
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
+            backdrop-filter: blur(12px);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        header {
+            padding: 16px 24px;
+            border-bottom: 1px solid var(--glass-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-weight: 600;
+            font-size: 1.2rem;
+            letter-spacing: 1px;
+        }
+
+        .brand i {
+            color: var(--primary);
+            font-size: 1.5rem;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .user-badge {
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            background: rgba(0,0,0,0.3);
+            padding: 4px 12px;
+            border-radius: 12px;
+            border: 1px solid var(--glass-border);
+        }
+
+        .settings-btn {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 1.2rem;
+            transition: color 0.2s;
+        }
+
+        .settings-btn:hover {
+            color: var(--primary);
+        }
+
+        /* Chat Area */
+        .chat-container {
+            flex-grow: 1;
+            padding: 24px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            scroll-behavior: smooth;
+        }
+
+        /* Scrollbar styling */
+        .chat-container::-webkit-scrollbar {
+            width: 8px;
+        }
+        .chat-container::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .chat-container::-webkit-scrollbar-thumb {
+            background: rgba(255,255,255,0.1);
+            border-radius: 4px;
+        }
+        .chat-container::-webkit-scrollbar-thumb:hover {
+            background: rgba(255,255,255,0.2);
+        }
+
+        .message {
+            max-width: 80%;
+            padding: 14px 18px;
+            border-radius: 16px;
+            line-height: 1.5;
+            animation: slideUp 0.3s ease forwards;
+            position: relative;
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .message.user {
+            align-self: flex-end;
+            background: var(--user-bubble);
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.bot {
+            align-self: flex-start;
+            background: var(--bot-bubble);
+            border: 1px solid var(--glass-border);
+            border-bottom-left-radius: 4px;
+        }
+
+        .tool-badge {
+            font-size: 0.75rem;
+            color: var(--primary);
+            margin-bottom: 6px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 600;
+        }
+
+        /* Markdown Styles */
+        .message.bot p { margin-bottom: 0.8rem; }
+        .message.bot p:last-child { margin-bottom: 0; }
+        .message.bot a { color: var(--primary); text-decoration: none; }
+        .message.bot a:hover { text-decoration: underline; }
+        .message.bot ul, .message.bot ol { margin-left: 20px; margin-bottom: 0.8rem; }
+        .message.bot code {
+            font-family: 'JetBrains Mono', monospace;
+            background: rgba(0,0,0,0.3);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.9em;
+        }
+        .message.bot pre {
+            background: #0d1117;
+            padding: 12px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 10px 0;
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+        .message.bot pre code {
+            background: transparent;
+            padding: 0;
+        }
+
+        .typing-indicator {
+            align-self: flex-start;
+            display: none;
+            gap: 4px;
+            padding: 14px 18px;
+            background: transparent;
+        }
+        .typing-indicator span {
+            width: 8px;
+            height: 8px;
+            background: var(--primary);
+            border-radius: 50%;
+            animation: bounce 1.4s infinite ease-in-out both;
+        }
+        .typing-indicator span:nth-child(1) { animation-delay: -0.32s; }
+        .typing-indicator span:nth-child(2) { animation-delay: -0.16s; }
+        
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
+        }
+
+        /* Input Area */
+        .input-area {
+            padding: 20px 24px;
+            border-top: 1px solid var(--glass-border);
+            background: rgba(15, 23, 42, 0.4);
+        }
+
+        .input-wrapper {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            background: rgba(0,0,0,0.3);
+            border: 1px solid var(--glass-border);
+            border-radius: 30px;
+            padding: 6px 6px 6px 20px;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .input-wrapper:focus-within {
+            border-color: var(--primary);
+            box-shadow: 0 0 15px rgba(56, 189, 248, 0.2);
+        }
+
+        #chat-input {
+            flex-grow: 1;
+            background: transparent;
+            border: none;
+            color: white;
+            font-family: 'Inter', sans-serif;
+            font-size: 1rem;
+            outline: none;
+        }
+        
+        #chat-input::placeholder {
+            color: var(--text-muted);
+        }
+
+        .action-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            border: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            flex-shrink: 0;
+        }
+
+        .btn-mic {
+            background: transparent;
+            color: var(--text-muted);
+        }
+        
+        .btn-mic:hover {
+            color: var(--text-main);
+            background: rgba(255,255,255,0.05);
+        }
+
+        .btn-send {
+            background: var(--primary);
+            color: #0f172a;
+        }
+
+        .btn-send:hover {
+            background: var(--primary-hover);
+            transform: scale(1.05);
+        }
+
+        /* Toast */
+        #toast {
+            position: absolute;
+            top: 20px; left: 50%;
+            transform: translateX(-50%) translateY(-20px);
+            background: #ef4444;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-weight: 500;
+            opacity: 0;
+            pointer-events: none;
+            transition: all 0.3s;
+            z-index: 50;
+        }
+        #toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+        #toast.success { background: #10b981; }
+
+        @media (max-width: 768px) {
+            .app-container { height: 100vh; border-radius: 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Auth Modal -->
+    <div id="settings-modal">
+        <div class="modal-content">
+            <h2><i class="fa-solid fa-fingerprint"></i> Authentication</h2>
+            
+            <div class="auth-tabs">
+                <div class="auth-tab active" onclick="switchTab('user')">User Login</div>
+                <div class="auth-tab" onclick="switchTab('admin')">Admin</div>
+            </div>
+
+            <!-- User Login/Register -->
+            <div id="tab-user" class="auth-section active">
+                <input type="text" id="auth-user" class="auth-input" placeholder="Username" autocomplete="off">
+                <input type="password" id="auth-pass" class="auth-input" placeholder="Password" autocomplete="off">
+                <button class="auth-btn" onclick="login()">Login</button>
+                <button class="auth-btn secondary" onclick="register()">Register New Account</button>
+            </div>
+
+            <!-- Admin Bypass -->
+            <div id="tab-admin" class="auth-section">
+                <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem;">
+                    Bypass registration using the master Jarvis API Key.
+                </p>
+                <input type="password" id="api-key-input" class="auth-input" placeholder="Secret Key..." autocomplete="off">
+                <button class="auth-btn" onclick="saveApiKey()">Authenticate as Admin</button>
+            </div>
+            
+            <button class="auth-btn secondary" style="margin-top: 20px; width: 100%; display: none;" id="logout-btn" onclick="logout()">Logout / Clear Credentials</button>
+        </div>
+    </div>
+
+    <div id="toast">Error message</div>
+
+    <!-- Main App -->
+    <div class="app-container">
+        <header>
+            <div class="brand">
+                <i class="fa-solid fa-microchip"></i>
+                JARVIS OS
+            </div>
+            <div class="header-actions">
+                <span class="user-badge" id="user-display">Not Logged In</span>
+                <button class="settings-btn" onclick="showAuthModal()" title="Authentication & Settings">
+                    <i class="fa-solid fa-gear"></i>
+                </button>
+            </div>
+        </header>
+
+        <div class="chat-container" id="chat-container">
+            <div class="message bot">
+                <p>System initialized. Welcome to the secure terminal. How can I assist you?</p>
+            </div>
+            <div class="typing-indicator" id="typing">
+                <span></span><span></span><span></span>
+            </div>
+        </div>
+
+        <div class="input-area">
+            <div class="input-wrapper">
+                <input type="text" id="chat-input" placeholder="Ask Jarvis a question or issue a command..." autocomplete="off">
+                <button class="action-btn btn-mic" id="mic-btn" onclick="toggleVoice()" title="Voice Input">
+                    <i class="fa-solid fa-microphone"></i>
+                </button>
+                <button class="action-btn btn-send" id="send-btn" onclick="sendMessage()" title="Send">
+                    <i class="fa-solid fa-paper-plane"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = window.location.origin;
+        let sessionId = "web_session_" + Math.floor(Math.random() * 1000000);
+        
+        let authType = localStorage.getItem('jarvis_auth_type') || null;
+        let authCred = localStorage.getItem('jarvis_auth_cred') || null;
+        let authUser = localStorage.getItem('jarvis_auth_user') || null;
+
+        const modal = document.getElementById('settings-modal');
+        const userDisplay = document.getElementById('user-display');
+        const logoutBtn = document.getElementById('logout-btn');
+        const toastEl = document.getElementById('toast');
+
+        // Markdown config
+        marked.setOptions({
+            highlight: function(code, lang) {
+                const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+                return hljs.highlight(code, { language }).value;
+            },
+            breaks: true,
+            gfm: true
+        });
+
+        // Initialize UI state
+        function initAuth() {
+            if (authType && authCred) {
+                modal.style.display = 'none';
+                userDisplay.textContent = authUser || 'Admin';
+            } else {
+                showAuthModal();
+            }
+        }
+
+        function showAuthModal() {
+            modal.style.display = 'flex';
+            if (authCred) {
+                logoutBtn.style.display = 'block';
+            } else {
+                logoutBtn.style.display = 'none';
+            }
+        }
+
+        function switchTab(tab) {
+            document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.auth-section').forEach(s => s.classList.remove('active'));
+            
+            if (tab === 'user') {
+                document.querySelectorAll('.auth-tab')[0].classList.add('active');
+                document.getElementById('tab-user').classList.add('active');
+            } else {
+                document.querySelectorAll('.auth-tab')[1].classList.add('active');
+                document.getElementById('tab-admin').classList.add('active');
+            }
+        }
+
+        function saveAuth(type, cred, user) {
+            authType = type;
+            authCred = cred;
+            authUser = user;
+            localStorage.setItem('jarvis_auth_type', type);
+            localStorage.setItem('jarvis_auth_cred', cred);
+            localStorage.setItem('jarvis_auth_user', user);
+            initAuth();
+        }
+
+        function logout() {
+            authType = null; authCred = null; authUser = null;
+            localStorage.removeItem('jarvis_auth_type');
+            localStorage.removeItem('jarvis_auth_cred');
+            localStorage.removeItem('jarvis_auth_user');
+            userDisplay.textContent = 'Not Logged In';
+            logoutBtn.style.display = 'none';
+            showToast("Logged out successfully", true);
+        }
+
+        function showToast(msg, success=false) {
+            toastEl.textContent = msg;
+            toastEl.className = success ? 'show success' : 'show';
+            setTimeout(() => toastEl.className = '', 3000);
+        }
+
+        // Auth Endpoints Integration
+        async function register() {
+            const u = document.getElementById('auth-user').value;
+            const p = document.getElementById('auth-pass').value;
+            try {
+                const res = await fetch(`${API_URL}/auth/register`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({username: u, password: p})
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    showToast("Registered! Now logging you in...", true);
+                    await login();
+                } else {
+                    showToast(data.detail || "Registration failed");
+                }
+            } catch (e) { showToast("Connection error"); }
+        }
+
+        async function login() {
+            const u = document.getElementById('auth-user').value;
+            const p = document.getElementById('auth-pass').value;
+            try {
+                const res = await fetch(`${API_URL}/auth/login`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({username: u, password: p})
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    saveAuth('bearer', data.token, data.username);
+                    showToast("Logged in successfully!", true);
+                } else {
+                    showToast(data.detail || "Login failed");
+                }
+            } catch (e) { showToast("Connection error"); }
+        }
+
+        function saveApiKey() {
+            const val = document.getElementById('api-key-input').value.trim();
+            if (val) {
+                saveAuth('apikey', val, 'Admin');
+                showToast("Admin credentials saved", true);
+            } else {
+                showToast("API Key cannot be empty");
+            }
+        }
+
+        function getAuthHeaders() {
+            if (authType === 'apikey') return { 'X-API-Key': authCred };
+            if (authType === 'bearer') return { 'Authorization': `Bearer ${authCred}` };
+            return {};
+        }
+
+        // Chat Logic
+        const inputField = document.getElementById('chat-input');
+        inputField.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendMessage(); });
+
+        function addMessage(text, sender) {
+            const div = document.createElement('div');
+            div.className = `message ${sender}`;
+            if (sender === 'bot') { div.innerHTML = marked.parse(text); } 
+            else { div.textContent = text; }
+            document.getElementById('chat-container').insertBefore(div, document.getElementById('typing'));
+            scrollToBottom();
+        }
+
+        function scrollToBottom() {
+            const c = document.getElementById('chat-container');
+            c.scrollTop = c.scrollHeight;
+        }
+
+        async function sendMessage() {
+            const msg = inputField.value.trim();
+            if (!msg) return;
+            if (!authCred) return showAuthModal();
+
+            inputField.value = '';
+            addMessage(msg, 'user');
+            document.getElementById('typing').style.display = 'flex';
+
+            try {
+                const res = await fetch(`${API_URL}/chat/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                    body: JSON.stringify({ message: msg, session_id: sessionId })
+                });
+
+                if (res.status === 401) {
+                    showToast("Unauthorized. Please log in again.");
+                    logout(); showAuthModal(); return;
+                }
+                
+                const data = await res.json();
+                addMessage(data.response, 'bot');
+            } catch (err) {
+                showToast("Connection to Jarvis failed.");
+            } finally {
+                document.getElementById('typing').style.display = 'none';
+            }
+        }
+
+        // Voice Logic (stubbed for API call)
+        async function toggleVoice() {
+            if (!authCred) return showAuthModal();
+            showToast("Voice requested... (Server handles audio)");
+            try {
+                fetch(`${API_URL}/voice/listen`, { headers: getAuthHeaders() });
+            } catch(e) {}
+        }
+
+        initAuth();
+    </script>
+</body>
+</html>

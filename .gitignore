@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Virtual environment
+venv/
+.venv/
+
+# Environment variables (contains API keys!)
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Project data (optional — remove these lines if you want to track them)
+screenshots/
+data/
+memory/
+*.db
+*.sqlite3
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store

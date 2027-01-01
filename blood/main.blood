@@ -1,0 +1,94 @@
+namespace jarvis
+
+priv fn parse_bind_addr(host: str) -> u32 {
+    if host == "0.0.0.0" { return http.ANY_ADDR }
+    if host == "127.0.0.1" || host == "localhost" { return http.LOOPBACK }
+    let parts: Vec<str> = host.split(".")
+    if parts.len() == 4 {
+        let a: Option<u64> = (try std.num.parse_u64(parts[0])).ok()
+        let b: Option<u64> = (try std.num.parse_u64(parts[1])).ok()
+        let c: Option<u64> = (try std.num.parse_u64(parts[2])).ok()
+        let d: Option<u64> = (try std.num.parse_u64(parts[3])).ok()
+        if a is .Some(o0) && b is .Some(o1) && c is .Some(o2) && d is .Some(o3) {
+            if o0 <= 255 && o1 <= 255 && o2 <= 255 && o3 <= 255 {
+                return (o0 << 24 | o1 << 16 | o2 << 8 | o3).to_u32()
+            }
+        }
+    }
+    http.LOOPBACK
+}
+
+pub fn main() -> u8 {
+    let fetch_cfg: http.ClientFetchConfig = http.ClientFetchConfig {
+        allow_http: true,
+        allow_private_ips: true,
+    }
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, http.ClientFetch(fetch_cfg) } {
+        let cfg: jarvis.config.Config = try {
+            jarvis.config.load()?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("jarvis: config error: $e")
+                return 1
+            },
+        }
+        try {
+            jarvis.auth_db.init_db(cfg.db_path)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("jarvis: auth db init error: $e")
+                return 1
+            },
+        }
+        let memory: jarvis.memory.MemoryStore = jarvis.memory.MemoryStore.new(
+            cfg.short_term_path,
+            cfg.long_term_path,
+            cfg.max_short_term_per_session,
+            cfg.max_long_term_entries,
+        )
+        memory.load()
+
+        let start_secs: u64 = std.sys.Clock.now() / 1_000_000_000
+        let addr: u32 = parse_bind_addr(cfg.server_host)
+        let port: u16 = cfg.server_port
+        let summary: str = cfg.summary()
+        let listener: std.os.Fd = try {
+            http.listen_on(addr, port)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("jarvis: failed to bind port $port: $e")
+                return 1
+            },
+        }
+        let state: jarvis.server.AppState = jarvis.server.AppState.new(move cfg, move memory, start_secs)
+        let shared: std.sync.Shared<std.sync.Mutex<jarvis.server.AppState>> =
+            std.sync.Shared.new(std.sync.Mutex.new(move state))
+        if (try std.sys.Stdio.write_out("Starting $summary\n")) is .Err(e) {
+            std.sys.Stdio.eprintln("jarvis: stdout error: $e")
+        }
+        if (try std.sys.Stdio.write_out("Listening on http://127.0.0.1:$port (UI: /ui, Health: /health)\n")) is .Err(e) {
+            std.sys.Stdio.eprintln("jarvis: stdout error: $e")
+        }
+
+        let opts: http.ServeOptions = http.ServeOptions {}
+        let exit_code: u8 = provide { jarvis.server.JarvisApp(move shared) } {
+            try {
+                http.serve_on(listener, opts) { _now_ms =>
+                    http.TickAction.Continue
+                }?
+                0
+            } catch {
+                std.sys.IoError { path, kind } => {
+                    std.sys.Stdio.eprintln("jarvis: server I/O error ($kind): $path")
+                    1
+                },
+                rc => {
+                    std.sys.Stdio.eprintln("jarvis: route conflict: $rc")
+                    1
+                },
+            }
+        }
+        std.sys.Net.close_quiet(move listener)
+        exit_code
+    }
+}

@@ -1,0 +1,646 @@
+namespace jarvis.server
+
+pub const ROUTE_ROOT: u32 = 1
+pub const ROUTE_HEALTH: u32 = 2
+pub const ROUTE_UI: u32 = 3
+pub const ROUTE_STATIC: u32 = 4
+pub const ROUTE_AUTH_REGISTER: u32 = 5
+pub const ROUTE_AUTH_LOGIN: u32 = 6
+pub const ROUTE_CHAT: u32 = 7
+pub const ROUTE_CHAT_SLASH: u32 = 8
+pub const ROUTE_VOICE_LISTEN: u32 = 9
+pub const ROUTE_OPT_REGISTER: u32 = 10
+pub const ROUTE_OPT_LOGIN: u32 = 11
+pub const ROUTE_OPT_CHAT: u32 = 12
+pub const ROUTE_OPT_CHAT_SLASH: u32 = 13
+pub const ROUTE_OPT_VOICE: u32 = 14
+pub const ROUTE_STATUS: u32 = 15
+pub const ROUTE_BRIEF: u32 = 16
+pub const ROUTE_ACTIONS: u32 = 17
+pub const ROUTE_MEMORY_LIST: u32 = 18
+pub const ROUTE_MEMORY_SET: u32 = 19
+pub const ROUTE_MEMORY_DEL: u32 = 20
+pub const ROUTE_APPROVALS_LIST: u32 = 21
+pub const ROUTE_APPROVAL_APPROVE: u32 = 22
+pub const ROUTE_APPROVAL_DENY: u32 = 23
+pub const ROUTE_OPT_MEMORY: u32 = 24
+pub const ROUTE_OPT_MEMORY_KEY: u32 = 25
+pub const ROUTE_OPT_APPROVALS: u32 = 26
+pub const ROUTE_OPT_APPROVE: u32 = 27
+pub const ROUTE_OPT_DENY: u32 = 28
+pub const ROUTE_VOICE_SPEAK: u32 = 29
+pub const ROUTE_OPT_VOICE_SPEAK: u32 = 30
+pub const ROUTE_SOCIAL_LIST: u32 = 31
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct AuthRequest {
+    pub username: str
+    pub password: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ChatRequest {
+    pub message: str
+    pub session_id: str = "default"
+    pub mode: str = "general"
+    pub speak: bool = false
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct SpeakRequest {
+    pub text: str
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub struct VoiceRequest {
+    pub timeout: u64 = 5
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct MemorySetRequest {
+    pub key: str
+    pub value: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RootResponse {
+    pub status: str
+    pub message: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct HealthResponse {
+    pub status: str
+    pub version: str
+    pub uptime: str
+    pub provider: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct DetailResponse {
+    pub detail: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct RegisterResponse {
+    pub status: str
+    pub message: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct LoginResponse {
+    pub status: str
+    pub token: str
+    pub username: str
+    pub message: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct VoiceResponse {
+    pub status: str
+    pub message: str
+}
+
+/// Shared mutable server state guarded by `std.sync.Mutex` inside `JarvisApp`.
+pub struct AppState {
+    pub cfg: jarvis.config.Config
+    pub memory: jarvis.memory.MemoryStore
+    pub rate_limiter: jarvis.security.RateLimiter
+    pub decision_cache: jarvis.llm.DecisionCache
+    pub reminders: Vec<jarvis.tools.PendingReminder>
+    pub approvals: jarvis.safety.ApprovalStore
+    pub audit: jarvis.safety.ActionLog
+    pub start_secs: u64
+}
+
+pub fn AppState.new(
+    move cfg: jarvis.config.Config,
+    move memory: jarvis.memory.MemoryStore,
+    start_secs: u64,
+) -> AppState {
+    let rl: jarvis.security.RateLimiter = jarvis.security.RateLimiter.new(cfg.rate_limit_per_minute)
+    let dc: jarvis.llm.DecisionCache = jarvis.llm.DecisionCache.new(
+        cfg.llm_cache_max_size,
+        cfg.llm_cache_ttl_secs,
+    )
+    let actions_path: str = cfg.actions_path.clone()
+    AppState {
+        cfg,
+        memory,
+        rate_limiter: rl,
+        decision_cache: dc,
+        reminders: [],
+        approvals: jarvis.safety.ApprovalStore.new(),
+        audit: jarvis.safety.ActionLog.new(actions_path),
+        start_secs,
+    }
+}
+
+pub fn build_cors(cfg: jarvis.config.Config) -> http.CorsConfig {
+    let has_wildcard: bool = false
+    for i in 0..cfg.allowed_origins.len() {
+        if cfg.allowed_origins[i] == "*" {
+            has_wildcard = true
+        }
+    }
+    http.CorsConfig {
+        allow_origins: cfg.allowed_origins.clone(),
+        allow_methods: "GET, POST, DELETE, OPTIONS",
+        allow_headers: "Content-Type, Authorization, X-API-Key",
+        allow_credentials: !has_wildcard,
+    }
+}
+
+pub fn format_uptime(elapsed_secs: u64) -> str {
+    let hours: u64 = elapsed_secs / 3600
+    let rem: u64 = elapsed_secs % 3600
+    let minutes: u64 = rem / 60
+    let seconds: u64 = rem % 60
+    "${hours}h ${minutes}m ${seconds}s"
+}
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+priv fn json_raw(status: u16, move body: str) -> http.Response {
+    http.Response {
+        status,
+        content_type: "application/json",
+        headers: "",
+        body: http.Body.Text(body),
+    }
+}
+
+priv fn apply_security_headers(mut resp: http.Response) {
+    let prev: http.Response = std.mem.replace(mut resp, http.Response.empty(200))
+    resp = prev
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("X-Frame-Options", "DENY")
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("Cross-Origin-Opener-Policy", "same-origin")
+}
+
+priv fn client_ip_of(req: http.Request) -> str {
+    if req.header("X-Forwarded-For") is .Some(xff) {
+        let parts: Vec<str> = xff.split(",")
+        if parts.len() > 0 {
+            let first: str = parts[0].trim()
+            if !first.is_empty() { return first }
+        }
+    }
+    if req.header("X-Real-IP") is .Some(real) {
+        let trimmed: str = real.trim()
+        if !trimmed.is_empty() { return trimmed }
+    }
+    "127.0.0.1"
+}
+
+priv fn handle_register(cfg: jarvis.config.Config, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let body: AuthRequest = try {
+        req.json<AuthRequest>()?
+    } catch {
+        http.Answered { answer } => return answer,
+    }
+    if body.username.is_empty() || body.password.is_empty() {
+        return http.Response.json(400, DetailResponse { detail: "Username and password required" })
+    }
+    if body.password.len() < 4 {
+        return http.Response.json(400, DetailResponse { detail: "Password too short" })
+    }
+    let created: bool = try {
+        jarvis.auth_db.register_user(cfg.db_path, body.username, body.password)?
+    } catch {
+        jarvis.auth_db.AuthError { message } => {
+            return http.Response.json(500, DetailResponse { detail: message })
+        },
+    }
+    if !created {
+        return http.Response.json(400, DetailResponse { detail: "Username already exists" })
+    }
+    http.Response.json(200, RegisterResponse {
+        status: "success",
+        message: "User registered successfully",
+    })
+}
+
+priv fn handle_login(cfg: jarvis.config.Config, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let body: AuthRequest = try {
+        req.json<AuthRequest>()?
+    } catch {
+        http.Answered { answer } => return answer,
+    }
+    let ok: bool = try {
+        jarvis.auth_db.verify_credentials(cfg.db_path, body.username, body.password)?
+    } catch {
+        jarvis.auth_db.AuthError { message } => {
+            return http.Response.json(500, DetailResponse { detail: message })
+        },
+    }
+    if !ok {
+        return http.Response.json(401, DetailResponse { detail: "Invalid username or password" })
+    }
+    let token: str = try {
+        jarvis.auth_db.create_session(cfg.db_path, body.username)?
+    } catch {
+        jarvis.auth_db.AuthError { message } => {
+            return http.Response.json(500, DetailResponse { detail: message })
+        },
+    }
+    http.Response.json(200, LoginResponse {
+        status: "success",
+        token,
+        username: body.username,
+        message: "Logged in successfully",
+    })
+}
+
+priv fn authorize_and_limit(mut state: AppState, req: http.Request) -> Result<str, http.Response> needs { std.sys.Fs, std.sys.Clock } {
+    let username: str = try {
+        jarvis.security.verify_request(state.cfg.jarvis_api_key, state.cfg.db_path, req)?
+    } catch {
+        jarvis.security.Unauthorized { detail } => {
+            return .Err(http.Response.json(401, DetailResponse { detail }))
+        },
+    }
+    let ip: str = client_ip_of(req)
+    let now_ns: u64 = std.sys.Clock.now()
+    if !state.rate_limiter.check(ip, now_ns) {
+        return .Err(http.Response.json(429, DetailResponse {
+            detail: "Rate limit exceeded. Maximum ${state.cfg.rate_limit_per_minute} requests per minute.",
+        }))
+    }
+    .Ok(username)
+}
+
+priv fn handle_chat(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, http.Client } {
+    let username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let chat_req: ChatRequest = try {
+        req.json<ChatRequest>()?
+    } catch {
+        http.Answered { answer } => return answer,
+    }
+    let isolated_sid: str = "${username}_${chat_req.session_id}"
+    let res: jarvis.router.RouteResponse = jarvis.router.handle_message(
+        state.cfg,
+        mut state.memory,
+        mut state.decision_cache,
+        mut state.reminders,
+        mut state.approvals,
+        mut state.audit,
+        username,
+        chat_req.message,
+        isolated_sid,
+        chat_req.mode,
+        chat_req.speak,
+    )
+    let memory_text: str = if res.kind == "tool" {
+        let tname: str = res.tool ?? "unknown"
+        "[Used tool: ${tname}] ${res.response}"
+    } else {
+        res.response.clone()
+    }
+    if !memory_text.is_empty() && !jarvis.safety.looks_secret(chat_req.message) {
+        state.memory.add_short_term(isolated_sid, chat_req.message, memory_text)
+        state.memory.save()
+    }
+    json_raw(200, res.to_json())
+}
+
+priv fn handle_actions(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let _username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let items: Vec<jarvis.safety.ActionLogEntry> = state.audit.recent(50)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"actions\":[")
+    for i in 0..items.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(std.json.encode(items[i]))
+    }
+    out.push_str("]}")
+    json_raw(200, out.to_str() ?? "{\"actions\":[]}")
+}
+
+priv fn handle_memory_list(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let _username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let items: Vec<jarvis.memory.LongTermMatch> = state.memory.list_long_term()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"memories\":[")
+    for i in 0..items.len() {
+        if i > 0 { out.push_str(",") }
+        let m: view jarvis.memory.LongTermMatch = items[i]
+        out.push_str("{\"key\":")
+        push_json_str(mut out, m.key)
+        out.push_str(",\"timestamp\":")
+        push_json_str(mut out, m.timestamp)
+        out.push_str(",\"value\":")
+        out.push_str(m.value_json)
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    json_raw(200, out.to_str() ?? "{\"memories\":[]}")
+}
+
+priv fn handle_memory_set(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let _username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let body: MemorySetRequest = try {
+        req.json<MemorySetRequest>()?
+    } catch {
+        http.Answered { answer } => return answer,
+    }
+    let k: str = body.key.trim().clone()
+    let v: str = body.value.trim().clone()
+    if k.is_empty() || v.is_empty() {
+        return http.Response.json(400, DetailResponse { detail: "Key and value are required" })
+    }
+    if jarvis.safety.looks_secret(v) || jarvis.safety.looks_secret(k) {
+        return http.Response.json(400, DetailResponse { detail: "Secrets, passwords, OTPs, and card numbers are never stored in memory." })
+    }
+    let jval: std.bytes.Bytes = std.bytes.Bytes.new()
+    push_json_str(mut jval, v)
+    state.memory.add_long_term(k, jval.to_str() ?? "\"\"")
+    state.memory.save()
+    http.Response.json(200, RegisterResponse { status: "ok", message: "Remembered '$k'" })
+}
+
+priv fn handle_memory_delete(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let _username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let key: str = req.param(0) ?? ""
+    if key.is_empty() {
+        return http.Response.json(400, DetailResponse { detail: "Missing memory key" })
+    }
+    let removed: bool = state.memory.remove_long_term(key)
+    if !removed {
+        return http.Response.json(404, DetailResponse { detail: "Memory key not found" })
+    }
+    state.memory.save()
+    http.Response.json(200, RegisterResponse { status: "ok", message: "Forgot '$key'" })
+}
+
+priv fn handle_approvals_list(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let items: Vec<jarvis.safety.PendingApproval> = state.approvals.list_for(username)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"approvals\":[")
+    for i in 0..items.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(std.json.encode(items[i]))
+    }
+    out.push_str("]}")
+    json_raw(200, out.to_str() ?? "{\"approvals\":[]}")
+}
+
+priv fn handle_approval_decision(
+    mut state: AppState,
+    req: http.Request,
+    approve: bool,
+) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, http.Client } {
+    let username: str = match authorize_and_limit(mut state, req) {
+        .Ok(u) => u,
+        .Err(resp) => return resp,
+    }
+    let aid: str = req.param(0) ?? ""
+    let .Some(pending) = state.approvals.take(aid, username) else {
+        return http.Response.json(404, DetailResponse { detail: "Pending approval not found or expired" })
+    }
+    if !approve {
+        let args_opt: Option<str> = if pending.args.is_empty() { .None } else { .Some(pending.args.clone()) }
+        state.audit.record(username, pending.tool, args_opt, .ApprovalRequired, "denied", pending.id)
+        return http.Response.json(200, RegisterResponse {
+            status: "denied",
+            message: "Denied action '${pending.tool}'.",
+        })
+    }
+    let res: jarvis.router.RouteResponse = jarvis.router.execute_approved(
+        state.cfg,
+        mut state.memory,
+        mut state.reminders,
+        mut state.audit,
+        username,
+        pending,
+    )
+    json_raw(200, res.to_json())
+}
+
+priv fn handle_ui(cfg: jarvis.config.Config) -> http.Response needs { std.sys.Fs } {
+    let index_path: str = std.path.join(cfg.web_dir, "index.html")
+    let auth_path: str = std.path.join(cfg.web_dir, "auth_index.html")
+    let target: str = if (std.sys.Fs.exists(index_path) ?? false) {
+        index_path
+    } else {
+        auth_path
+    }
+    if !(std.sys.Fs.exists(target) ?? false) {
+        return http.Response.json(404, DetailResponse { detail: "UI not found" })
+    }
+    let html: str = try {
+        std.sys.Fs.read_text(target)?
+    } catch {
+        std.sys.IoError { .. } => return http.Response.json(500, DetailResponse { detail: "Failed to read UI file" }),
+        std.Malformed { .. } => return http.Response.json(500, DetailResponse { detail: "UI file is not valid UTF-8" }),
+    }
+    http.Response {
+        status: 200,
+        content_type: "text/html; charset=utf-8",
+        headers: "",
+        body: http.Body.Text(html),
+    }
+}
+
+priv fn handle_static(cfg: jarvis.config.Config, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let raw_path: str = std.text.from_utf8(req.path().to_vec()) ?? ""
+    let rel: str = if raw_path.starts_with("/static/") {
+        raw_path[8..raw_path.len()]
+    } else {
+        return http.Response.json(404, DetailResponse { detail: "Not found" })
+    }
+    let root: std.path.OsPath = std.path.OsPath.from_str(cfg.web_dir)
+    http.serve_file(root, rel, req, http.FileOptions {})
+}
+
+/// Registers every Jarvis HTTP route into `b`.
+pub fn register_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add(http.Method.Get, "/", ROUTE_ROOT)?
+    b.add(http.Method.Get, "/health", ROUTE_HEALTH)?
+    b.add(http.Method.Get, "/ui", ROUTE_UI)?
+    b.add(http.Method.Get, "/static/{path}", ROUTE_STATIC)?
+    b.add(http.Method.Post, "/auth/register", ROUTE_AUTH_REGISTER)?
+    b.add(http.Method.Post, "/auth/login", ROUTE_AUTH_LOGIN)?
+    b.add(http.Method.Post, "/chat", ROUTE_CHAT)?
+    b.add(http.Method.Post, "/chat/", ROUTE_CHAT_SLASH)?
+    b.add(http.Method.Post, "/voice/listen", ROUTE_VOICE_LISTEN)?
+    b.add(http.Method.Post, "/voice/speak", ROUTE_VOICE_SPEAK)?
+    b.add(http.Method.Get, "/social", ROUTE_SOCIAL_LIST)?
+    b.add(http.Method.Get, "/status", ROUTE_STATUS)?
+    b.add(http.Method.Get, "/brief", ROUTE_BRIEF)?
+    b.add(http.Method.Get, "/actions", ROUTE_ACTIONS)?
+    b.add(http.Method.Get, "/memory", ROUTE_MEMORY_LIST)?
+    b.add(http.Method.Post, "/memory", ROUTE_MEMORY_SET)?
+    b.add(http.Method.Delete, "/memory/{key}", ROUTE_MEMORY_DEL)?
+    b.add(http.Method.Get, "/approvals", ROUTE_APPROVALS_LIST)?
+    b.add(http.Method.Post, "/approvals/{id}/approve", ROUTE_APPROVAL_APPROVE)?
+    b.add(http.Method.Post, "/approvals/{id}/deny", ROUTE_APPROVAL_DENY)?
+    b.add(http.Method.Options, "/auth/register", ROUTE_OPT_REGISTER)?
+    b.add(http.Method.Options, "/auth/login", ROUTE_OPT_LOGIN)?
+    b.add(http.Method.Options, "/chat", ROUTE_OPT_CHAT)?
+    b.add(http.Method.Options, "/chat/", ROUTE_OPT_CHAT_SLASH)?
+    b.add(http.Method.Options, "/voice/listen", ROUTE_OPT_VOICE)?
+    b.add(http.Method.Options, "/voice/speak", ROUTE_OPT_VOICE_SPEAK)?
+    b.add(http.Method.Options, "/memory", ROUTE_OPT_MEMORY)?
+    b.add(http.Method.Options, "/memory/{key}", ROUTE_OPT_MEMORY_KEY)?
+    b.add(http.Method.Options, "/approvals", ROUTE_OPT_APPROVALS)?
+    b.add(http.Method.Options, "/approvals/{id}/approve", ROUTE_OPT_APPROVE)?
+    b.add(http.Method.Options, "/approvals/{id}/deny", ROUTE_OPT_DENY)?
+}
+
+/// Dispatches a matched `http.Request` against `state`, attaching security and CORS headers.
+pub fn dispatch(mut state: AppState, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, http.Client } {
+    let now_ms: u64 = std.sys.Clock.now() / 1_000_000
+    let _ = jarvis.tools.flush_due_reminders(state.cfg.notes_path, mut state.reminders, now_ms)
+
+    let cors: http.CorsConfig = build_cors(state.cfg)
+    if req.cors_preflight(cors) is .Some(pre) {
+        apply_security_headers(mut pre)
+        return pre
+    }
+
+    let resp: http.Response = match req.route_id() {
+        ROUTE_ROOT => http.Response.json(200, RootResponse {
+            status: "running",
+            message: "Jarvis Ultimate AI backend (Blood) is alive 🧠",
+        }),
+        ROUTE_HEALTH => {
+            let now_secs: u64 = std.sys.Clock.now() / 1_000_000_000
+            let elapsed: u64 = if now_secs >= state.start_secs { now_secs - state.start_secs } else { 0 }
+            http.Response.json(200, HealthResponse {
+                status: "healthy",
+                version: state.cfg.version.clone(),
+                uptime: format_uptime(elapsed),
+                provider: jarvis.llm.active_provider(state.cfg),
+            })
+        },
+        ROUTE_UI => handle_ui(state.cfg),
+        ROUTE_STATIC => handle_static(state.cfg, req),
+        ROUTE_AUTH_REGISTER => handle_register(state.cfg, req),
+        ROUTE_AUTH_LOGIN => handle_login(state.cfg, req),
+        ROUTE_CHAT | ROUTE_CHAT_SLASH => handle_chat(mut state, req),
+        ROUTE_STATUS => match authorize_and_limit(mut state, req) {
+            .Ok(_) => {
+                let (_msg, rjson) = jarvis.pc_tools.system_status()
+                json_raw(200, rjson)
+            },
+            .Err(err_resp) => err_resp,
+        },
+        ROUTE_BRIEF => match authorize_and_limit(mut state, req) {
+            .Ok(_) => {
+                let res: jarvis.tools.ToolResult = jarvis.tools.execute_tool(
+                    state.cfg, mut state.memory, mut state.reminders, "morning_brief", .None,
+                )
+                json_raw(200, res.result_json)
+            },
+            .Err(err_resp) => err_resp,
+        },
+        ROUTE_ACTIONS => handle_actions(mut state, req),
+        ROUTE_MEMORY_LIST => handle_memory_list(mut state, req),
+        ROUTE_MEMORY_SET => handle_memory_set(mut state, req),
+        ROUTE_MEMORY_DEL => handle_memory_delete(mut state, req),
+        ROUTE_APPROVALS_LIST => handle_approvals_list(mut state, req),
+        ROUTE_APPROVAL_APPROVE => handle_approval_decision(mut state, req, true),
+        ROUTE_APPROVAL_DENY => handle_approval_decision(mut state, req, false),
+        ROUTE_VOICE_SPEAK => match authorize_and_limit(mut state, req) {
+            .Ok(_) => {
+                let body: SpeakRequest = try {
+                    req.json<SpeakRequest>()?
+                } catch {
+                    http.Answered { answer } => return answer,
+                }
+                let ok: bool = jarvis.speech.speak(body.text, true)
+                http.Response.json(200, VoiceResponse {
+                    status: if ok { "ok" } else { "error" },
+                    message: if ok { "Spoken" } else { "TTS engine unavailable (install espeak-ng)" },
+                })
+            },
+            .Err(err_resp) => err_resp,
+        },
+        ROUTE_SOCIAL_LIST => match authorize_and_limit(mut state, req) {
+            .Ok(_) => {
+                let drafts: Vec<jarvis.studio_tools.SocialDraft> = jarvis.studio_tools.load_drafts(state.cfg.social_drafts_path)
+                let out: std.bytes.Bytes = std.bytes.Bytes.new()
+                out.push_str("{\"drafts\":[")
+                for i in 0..drafts.len() {
+                    if i > 0 { out.push_str(",") }
+                    out.push_str(std.json.encode(drafts[i]))
+                }
+                out.push_str("]}")
+                json_raw(200, out.to_str() ?? "{\"drafts\":[]}")
+            },
+            .Err(err_resp) => err_resp,
+        },
+        ROUTE_VOICE_LISTEN => match authorize_and_limit(mut state, req) {
+            .Ok(_) => {
+                let secs: u64 = match try req.json<VoiceRequest>() {
+                    .Ok(vr) => vr.timeout,
+                    .Err(_) => 5,
+                }
+                match jarvis.speech.listen_and_transcribe(state.cfg, secs) {
+                    .Ok(spoken) => {
+                        if spoken.is_empty() {
+                            http.Response.json(200, VoiceResponse {
+                                status: "error",
+                                message: "No speech recognized.",
+                            })
+                        } else {
+                            let out: std.bytes.Bytes = std.bytes.Bytes.new()
+                            out.push_str("{\"status\":\"ok\",\"text\":")
+                            push_json_str(mut out, spoken)
+                            out.push_str("}")
+                            json_raw(200, out.to_str() ?? "{\"status\":\"ok\",\"text\":\"\"}")
+                        }
+                    },
+                    .Err(msg) => http.Response.json(503, VoiceResponse {
+                        status: "error",
+                        message: msg,
+                    }),
+                }
+            },
+            .Err(err_resp) => err_resp,
+        },
+        _ => match http.unmatched_response(req) {
+            .Some(r) => r,
+            .None => http.Response.json(404, DetailResponse { detail: "Not found" }),
+        },
+    }
+    req.apply_cors(mut resp, cors)
+    apply_security_headers(mut resp)
+    resp
+}
+
+/// `http.App` layer backed by shared `Mutex<AppState>`.
+pub layer JarvisApp(move shared: std.sync.Shared<std.sync.Mutex<AppState>>): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, http.Client } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        register_routes(mut b)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        shared.with_mutex { mut state =>
+            dispatch(mut state, req)
+        }
+    }
+}

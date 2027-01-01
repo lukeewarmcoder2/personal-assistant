@@ -1,0 +1,267 @@
+namespace jarvis.auth_db
+
+pub const PBKDF2_ITERATIONS: u32 = 100_000
+pub const SALT_LEN_BYTES: u64 = 16
+pub const HASH_LEN_BYTES: u64 = 32
+pub const SESSION_TOKEN_BYTES: u64 = 32
+pub const SESSION_TTL_SECS: i64 = 7 * 24 * 60 * 60
+
+@derive(std.Eq, std.Show)
+pub struct AuthError {
+    pub message: str
+}
+
+/// Computes PBKDF2-HMAC-SHA256 hex digest matching Python `hashlib.pbkdf2_hmac('sha256', ..., 100000)`.
+pub fn hash_password_hex(password: str, salt: [u8]) -> str fails { AuthError } {
+    let pwd_bytes: [u8] = password
+    let derived: Vec<u8> = try {
+        std.crypto.pbkdf2_hmac_sha256(pwd_bytes, salt, PBKDF2_ITERATIONS, HASH_LEN_BYTES)?
+    } catch {
+        e => fail AuthError { message: "password hash failed: $e" },
+    }
+    std.enc.hex_str(derived.view_of())
+}
+
+/// Returns current Unix timestamp in seconds from `std.sys.Clock`.
+priv fn now_unix_secs() -> i64 needs { std.sys.Clock } {
+    let ts: std.time.Timestamp = std.sys.Clock.wall()
+    ts.ns / 1_000_000_000
+}
+
+priv fn ensure_parent_dir(db_path: str) needs { std.sys.Fs } fails { AuthError } {
+    let parent: str = try {
+        std.path.parent(db_path)?
+    } catch {
+        NotFound {} => return,
+    }
+    if parent.is_empty() || parent == "." { return }
+    try {
+        std.sys.Fs.make_dir_all(parent)?
+    } catch {
+        e => fail AuthError { message: "failed to create db directory: $e" },
+    }
+}
+
+priv fn open_db(db_path: str) -> bsqlite.Database needs { std.sys.Fs } fails { AuthError } {
+    try {
+        bsqlite.Database.open_rw(db_path)?
+    } catch {
+        e => fail AuthError { message: "failed to open auth db: $e" },
+    }
+}
+
+priv fn init_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { AuthError } {
+    try {
+        let _ = db.exec("""
+            CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """)?
+        let _ = db.exec("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                FOREIGN KEY (username) REFERENCES users (username)
+            )
+            """)?
+        ()
+    } catch {
+        e => fail AuthError { message: "failed to initialize auth schema: $e" },
+    }
+}
+
+/// Initializes the SQLite schema matching Python `app/core/auth_db.py` (`users` and `sessions`).
+pub fn init_db(db_path: str) needs { std.sys.Fs } fails { AuthError } {
+    ensure_parent_dir(db_path)?
+    let db: bsqlite.Database = open_db(db_path)?
+    let r1: Result<(), AuthError> = try init_schema(mut db)
+    db.close()
+    match r1 {
+        .Ok(_) => (),
+        .Err(err) => fail err,
+    }
+}
+
+priv fn insert_user_if_new(
+    mut db: bsqlite.Database,
+    username: str,
+    pwd_hash: str,
+    salt_hex: str,
+    now: i64,
+) -> bool needs { std.sys.Fs } fails { AuthError } {
+    try {
+        let existing_params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(username)]
+        let rows: bsqlite.RowSet = db.query_params(
+            "SELECT username FROM users WHERE username = ?",
+            existing_params.view_of(),
+        )?
+        if !rows.is_empty() {
+            false
+        } else {
+            let ins_params: Vec<bsqlite.OwnedVal> = [
+                bsqlite.OwnedVal.text(username),
+                bsqlite.OwnedVal.text(pwd_hash),
+                bsqlite.OwnedVal.text(salt_hex),
+                bsqlite.OwnedVal.Int(now),
+            ]
+            let _ = db.exec_params(
+                "INSERT INTO users (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)",
+                ins_params.view_of(),
+            )?
+            true
+        }
+    } catch {
+        e => fail AuthError { message: "failed to register user: $e" },
+    }
+}
+
+/// Registers a new user; returns `false` if `username` already exists.
+pub fn register_user(db_path: str, username: str, password: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { AuthError } {
+    let salt: Vec<u8> = try {
+        std.sys.Random.bytes(SALT_LEN_BYTES)?
+    } catch {
+        e => fail AuthError { message: "failed to generate salt: $e" },
+    }
+    let pwd_hash: str = hash_password_hex(password, salt.view_of())?
+    let salt_hex: str = std.enc.hex_str(salt.view_of())
+    let now: i64 = now_unix_secs()
+
+    let db: bsqlite.Database = open_db(db_path)?
+    let out: Result<bool, AuthError> = try insert_user_if_new(mut db, username, pwd_hash, salt_hex, now)
+    db.close()
+    match out {
+        .Ok(v) => v,
+        .Err(err) => fail err,
+    }
+}
+
+priv fn fetch_credentials(mut db: bsqlite.Database, username: str) -> Option<(str, str)> needs { std.sys.Fs } fails { AuthError } {
+    try {
+        let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(username)]
+        let rows: bsqlite.RowSet = db.query_params(
+            "SELECT password_hash, salt FROM users WHERE username = ?",
+            params.view_of(),
+        )?
+        if rows.is_empty() {
+            .None
+        } else {
+            let stored_hash: str = match rows.cell(0, 0) {
+                .Some(v) => v.as_str() ?? "",
+                .None => "",
+            }
+            let salt_hex: str = match rows.cell(0, 1) {
+                .Some(v) => v.as_str() ?? "",
+                .None => "",
+            }
+            .Some((stored_hash, salt_hex))
+        }
+    } catch {
+        e => fail AuthError { message: "failed to query credentials: $e" },
+    }
+}
+
+/// Verifies credentials against SQLite using constant-time digest comparison.
+pub fn verify_credentials(db_path: str, username: str, password: str) -> bool needs { std.sys.Fs } fails { AuthError } {
+    let db: bsqlite.Database = open_db(db_path)?
+    let row_res: Result<Option<(str, str)>, AuthError> = try fetch_credentials(mut db, username)
+    db.close()
+
+    let pair_opt: Option<(str, str)> = match row_res {
+        .Ok(v) => v,
+        .Err(err) => fail err,
+    }
+    let .Some((stored_hash, salt_hex)) = pair_opt else { return false }
+    if stored_hash.is_empty() || salt_hex.is_empty() { return false }
+
+    let salt_bytes: Vec<u8> = try {
+        std.enc.hex_decode_vec(salt_hex)?
+    } catch {
+        std.Malformed { .. } => return false,
+    }
+    let computed_hex: str = hash_password_hex(password, salt_bytes.view_of())?
+    let stored_lower: str = std.text.ascii_lower_str(stored_hash.trim())
+    let a: [u8] = stored_lower
+    let b: [u8] = computed_hex
+    std.crypto.ct_eq(a, b)
+}
+
+priv fn insert_session(
+    mut db: bsqlite.Database,
+    token: str,
+    username: str,
+    expires_at: i64,
+) needs { std.sys.Fs } fails { AuthError } {
+    try {
+        let params: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.text(token),
+            bsqlite.OwnedVal.text(username),
+            bsqlite.OwnedVal.Int(expires_at),
+        ]
+        let _ = db.exec_params(
+            "INSERT INTO sessions (token, username, expires_at) VALUES (?, ?, ?)",
+            params.view_of(),
+        )?
+        ()
+    } catch {
+        e => fail AuthError { message: "failed to store session: $e" },
+    }
+}
+
+/// Creates a 7-day random session token (64 lowercase hex chars) and persists it in SQLite.
+pub fn create_session(db_path: str, username: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { AuthError } {
+    let raw: Vec<u8> = try {
+        std.sys.Random.bytes(SESSION_TOKEN_BYTES)?
+    } catch {
+        e => fail AuthError { message: "failed to generate session token: $e" },
+    }
+    let token: str = std.enc.hex_str(raw.view_of())
+    let expires_at: i64 = now_unix_secs() + SESSION_TTL_SECS
+
+    let db: bsqlite.Database = open_db(db_path)?
+    let res: Result<(), AuthError> = try insert_session(mut db, token, username, expires_at)
+    db.close()
+    match res {
+        .Ok(_) => token,
+        .Err(err) => fail err,
+    }
+}
+
+priv fn fetch_session_user(mut db: bsqlite.Database, token: str, now: i64) -> Option<str> needs { std.sys.Fs } fails { AuthError } {
+    try {
+        let params: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.text(token),
+            bsqlite.OwnedVal.Int(now),
+        ]
+        let rows: bsqlite.RowSet = db.query_params(
+            "SELECT username FROM sessions WHERE token = ? AND expires_at > ?",
+            params.view_of(),
+        )?
+        if rows.is_empty() {
+            .None
+        } else {
+            match rows.cell(0, 0) {
+                .Some(v) => v.as_str(),
+                .None => .None,
+            }
+        }
+    } catch {
+        e => fail AuthError { message: "failed to validate session: $e" },
+    }
+}
+
+/// Validates a session token and returns the associated username if still unexpired.
+pub fn get_session_user(db_path: str, token: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { AuthError } {
+    if token.is_empty() { return .None }
+    let now: i64 = now_unix_secs()
+    let db: bsqlite.Database = open_db(db_path)?
+    let res: Result<Option<str>, AuthError> = try fetch_session_user(mut db, token, now)
+    db.close()
+    match res {
+        .Ok(v) => v,
+        .Err(err) => fail err,
+    }
+}

@@ -1,0 +1,980 @@
+namespace jarvis_gui
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Sender {
+    User,
+    Bot,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Theme {
+    Crimson,
+    Cyan,
+    Matrix,
+    Violet,
+    Amber,
+    Ice,
+    Gold,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum AiMode {
+    Buddy,
+    Coding,
+    Video,
+    Social,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum OrbState {
+    Idle,
+    Listening,
+    Thinking,
+    Speaking,
+    Tool,
+    Approval,
+    Error,
+}
+
+@derive(std.Eq, std.Show)
+pub struct ChatEntry {
+    pub sender: Sender
+    pub text: str
+    pub tool: str = ""
+    pub approval_id: str = ""
+    pub approval_done: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    InputChanged(str),
+    Send,
+    QuickPrompt(str),
+    SetMode(AiMode),
+    SetTheme(Theme),
+    ToggleSpeak,
+    ToggleVoiceLoop,
+    VoiceOnce,
+    VoiceStep,
+    ShowMemory,
+    ShowActions,
+    ShowDrafts,
+    Approve(u64, str),
+    Deny(u64, str),
+    Quit,
+}
+
+pub struct GuiState {
+    pub base_url: str
+    pub api_key: str
+    pub session_id: str
+    pub input: str = ""
+    pub status: str = "NEURAL CORE READY"
+    pub orb: OrbState = .Idle
+    pub mode: AiMode = .Buddy
+    pub theme: Theme = .Crimson
+    pub speak_replies: bool = true
+    pub voice_loop: bool = false
+    pub messages: Vec<ChatEntry> = []
+}
+
+@derive(std.Json, std.Eq, std.Show)
+priv struct ChatPayload {
+    pub message: str
+    pub session_id: str
+    pub mode: str
+    pub speak: bool
+}
+
+@derive(std.Json, std.Eq, std.Show)
+priv struct VoicePayload {
+    pub timeout: u64 = 5
+}
+
+priv fn mode_key(m: AiMode) -> str {
+    match m {
+        .Buddy => "buddy",
+        .Coding => "coding",
+        .Video => "video",
+        .Social => "social",
+    }
+}
+
+priv fn mode_label(m: AiMode) -> str {
+    match m {
+        .Buddy => "BUDDY / TALK",
+        .Coding => "CODING AGENT",
+        .Video => "VIDEO STUDIO",
+        .Social => "SOCIAL MGR",
+    }
+}
+
+priv fn orb_badge(o: OrbState) -> str {
+    match o {
+        .Idle => "IDLE",
+        .Listening => "LISTENING",
+        .Thinking => "THINKING",
+        .Speaking => "SPEAKING",
+        .Tool => "EXECUTING",
+        .Approval => "APPROVAL",
+        .Error => "OFFLINE / ERR",
+    }
+}
+
+priv fn theme_palette(t: Theme) -> (ui.Color, ui.Color, ui.Color, ui.Color, ui.Color, ui.Color, ui.Color) {
+    // Returns (bg_root, bg_panel, bg_card, bg_user, accent1, accent2, chip_bg)
+    match t {
+        .Crimson => (
+            ui.Color.srgb(12, 4, 6, 1.0),
+            ui.Color.srgb(6, 2, 4, 1.0),
+            ui.Color.srgb(28, 10, 14, 1.0),
+            ui.Color.srgb(185, 28, 28, 1.0),
+            ui.Color.srgb(255, 59, 48, 1.0),
+            ui.Color.srgb(249, 115, 22, 1.0),
+            ui.Color.srgb(46, 14, 18, 1.0),
+        ),
+        .Cyan => (
+            ui.Color.srgb(7, 14, 28, 1.0),
+            ui.Color.srgb(3, 8, 18, 1.0),
+            ui.Color.srgb(16, 30, 50, 1.0),
+            ui.Color.srgb(37, 99, 235, 1.0),
+            ui.Color.srgb(56, 189, 248, 1.0),
+            ui.Color.srgb(129, 140, 248, 1.0),
+            ui.Color.srgb(24, 42, 68, 1.0),
+        ),
+        .Matrix => (
+            ui.Color.srgb(3, 14, 8, 1.0),
+            ui.Color.srgb(2, 8, 5, 1.0),
+            ui.Color.srgb(10, 32, 20, 1.0),
+            ui.Color.srgb(21, 128, 61, 1.0),
+            ui.Color.srgb(34, 197, 94, 1.0),
+            ui.Color.srgb(16, 185, 129, 1.0),
+            ui.Color.srgb(14, 44, 28, 1.0),
+        ),
+        .Violet => (
+            ui.Color.srgb(13, 6, 24, 1.0),
+            ui.Color.srgb(7, 3, 14, 1.0),
+            ui.Color.srgb(28, 14, 48, 1.0),
+            ui.Color.srgb(126, 34, 206, 1.0),
+            ui.Color.srgb(168, 85, 247, 1.0),
+            ui.Color.srgb(236, 72, 153, 1.0),
+            ui.Color.srgb(42, 22, 68, 1.0),
+        ),
+        .Amber => (
+            ui.Color.srgb(16, 10, 3, 1.0),
+            ui.Color.srgb(9, 6, 2, 1.0),
+            ui.Color.srgb(34, 22, 8, 1.0),
+            ui.Color.srgb(180, 83, 9, 1.0),
+            ui.Color.srgb(245, 158, 11, 1.0),
+            ui.Color.srgb(251, 146, 60, 1.0),
+            ui.Color.srgb(48, 32, 12, 1.0),
+        ),
+        .Ice => (
+            ui.Color.srgb(4, 16, 22, 1.0),
+            ui.Color.srgb(2, 9, 13, 1.0),
+            ui.Color.srgb(12, 34, 46, 1.0),
+            ui.Color.srgb(2, 132, 199, 1.0),
+            ui.Color.srgb(103, 232, 249, 1.0),
+            ui.Color.srgb(56, 189, 248, 1.0),
+            ui.Color.srgb(18, 46, 62, 1.0),
+        ),
+        .Gold => (
+            ui.Color.srgb(14, 12, 4, 1.0),
+            ui.Color.srgb(8, 7, 2, 1.0),
+            ui.Color.srgb(32, 26, 10, 1.0),
+            ui.Color.srgb(161, 98, 7, 1.0),
+            ui.Color.srgb(234, 179, 8, 1.0),
+            ui.Color.srgb(249, 115, 22, 1.0),
+            ui.Color.srgb(46, 38, 14, 1.0),
+        ),
+    }
+}
+
+priv fn load_gui_config() -> (str, str) needs { std.sys.Env, std.sys.Fs } {
+    let env_path: str = if (std.sys.Fs.exists("../../.env") ?? false) {
+        "../../.env"
+    } else if (std.sys.Fs.exists("../.env") ?? false) {
+        "../.env"
+    } else {
+        ".env"
+    }
+    let keys: [str; 3] = ["SERVER_PORT", "JARVIS_API_KEY", "JARVIS_API_URL"]
+    let snap: config.Snapshot = try {
+        config.Loader.new()
+            .with_dotenv_file(env_path, true)
+            .with_env_keys(keys)
+            .finish()?
+    } catch {
+        _ => config.Snapshot.new(),
+    }
+    let port: str = match snap.get_str("SERVER_PORT") {
+        .Some(v) => {
+            let t: str = v.to_owned().trim()
+            if t.is_empty() { "8000" } else { t }
+        },
+        .None => "8000",
+    }
+    let base_url: str = match snap.get_str("JARVIS_API_URL") {
+        .Some(v) => {
+            let trimmed: str = v.to_owned().trim()
+            if trimmed.is_empty() { "http://127.0.0.1:$port" } else { trimmed }
+        },
+        .None => "http://127.0.0.1:$port",
+    }
+    let api_key: str = match snap.get_str("JARVIS_API_KEY") {
+        .Some(v) => v.to_owned().trim(),
+        .None => "",
+    }
+    (base_url, api_key)
+}
+
+priv fn with_auth_get(url: str, api_key: str) -> Result<http.ClientRequest, http.InvalidHeader> {
+    if api_key.is_empty() {
+        .Ok(http.ClientRequest.get(url))
+    } else {
+        try {
+            http.ClientRequest.get(url).with_header("X-API-Key", api_key)?
+        }
+    }
+}
+
+priv fn with_auth_post_json(url: str, api_key: str, payload: str) -> Result<http.ClientRequest, http.InvalidHeader> {
+    if api_key.is_empty() {
+        try {
+            http.ClientRequest.post(url)
+                .with_header("Content-Type", "application/json")?
+                .with_json_body(payload)
+        }
+    } else {
+        try {
+            http.ClientRequest.post(url)
+                .with_header("Content-Type", "application/json")?
+                .with_header("X-API-Key", api_key)?
+                .with_json_body(payload)
+        }
+    }
+}
+
+priv fn json_preview(v: view std.json.Value) -> str {
+    if v.as_str() is .Some(s) { return s }
+    if v.as_i64() is .Some(n) { return "$n" }
+    if v.as_f64() is .Some(f) { return "$f" }
+    if v.as_bool() is .Some(b) { return if b { "true" } else { "false" } }
+    "(value)"
+}
+
+priv fn send_chat(
+    base_url: str,
+    api_key: str,
+    session_id: str,
+    message: str,
+    mode: AiMode,
+    speak: bool,
+) -> (ChatEntry, str, OrbState) needs { http.Client } {
+    let url: str = "${base_url}/chat"
+    let payload: str = std.json.encode(ChatPayload {
+        message: message.clone(),
+        session_id: session_id.clone(),
+        mode: mode_key(mode),
+        speak,
+    })
+    let req: http.ClientRequest = match with_auth_post_json(url, api_key, payload) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Request error: $e" }, "ERROR", .Error),
+    }
+    let resp: http.ClientResponse = match try http.Client.execute(req) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Could not reach backend (${url}): ${e.describe()}" }, "OFFLINE", .Error),
+    }
+    let body: str = match try resp.text() {
+        .Ok(t) => t,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Response read error: $e" }, "ERROR", .Error),
+    }
+    if resp.status == 401 {
+        return (ChatEntry { sender: .Bot, text: "Unauthorized (401). Check JARVIS_API_KEY in .env." }, "AUTH ERROR", .Error)
+    }
+    if resp.status == 429 {
+        return (ChatEntry { sender: .Bot, text: "Rate limit exceeded (429). Wait a moment." }, "THROTTLED", .Error)
+    }
+    if !resp.is_ok() {
+        return (ChatEntry { sender: .Bot, text: "Server returned HTTP ${resp.status}: $body" }, "HTTP ${resp.status}", .Error)
+    }
+    let parsed: std.json.Value = match try std.json.Value.parse(body) {
+        .Ok(v) => v,
+        .Err(_) => return (ChatEntry { sender: .Bot, text: body }, "READY", .Idle),
+    }
+    let reply_text: str = match parsed.get_view("response") {
+        .Some(rv) => rv.as_str() ?? body,
+        .None => body,
+    }
+    let tool_name: str = match parsed.get_view("tool") {
+        .Some(tv) => tv.as_str() ?? "",
+        .None => "",
+    }
+    let approval_id: str = match parsed.get_view("approval_id") {
+        .Some(av) => av.as_str() ?? "",
+        .None => "",
+    }
+    let (next_status, next_orb) = if !approval_id.is_empty() {
+        ("APPROVAL NEEDED", OrbState.Approval)
+    } else if !tool_name.is_empty() {
+        ("TOOL: ${tool_name}", OrbState.Tool)
+    } else if speak {
+        ("SPOKEN", OrbState.Speaking)
+    } else {
+        ("NEURAL CORE READY", OrbState.Idle)
+    }
+    (ChatEntry { sender: .Bot, text: reply_text, tool: tool_name, approval_id }, next_status, next_orb)
+}
+
+priv fn decide_approval(base_url: str, api_key: str, approval_id: str, approve: bool) -> (ChatEntry, str, OrbState) needs { http.Client } {
+    let verb: str = if approve { "approve" } else { "deny" }
+    let url: str = "${base_url}/approvals/${approval_id}/${verb}"
+    let req: http.ClientRequest = match with_auth_post_json(url, api_key, "{}") {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Approval request error: $e" }, "ERROR", .Error),
+    }
+    let resp: http.ClientResponse = match try http.Client.execute(req) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Approval error: ${e.describe()}" }, "ERROR", .Error),
+    }
+    let body: str = (try resp.text()).ok() ?? ""
+    if (try std.json.Value.parse(body)).ok() is .Some(parsed) {
+        if parsed.get_view("response") is .Some(rv) {
+            if rv.as_str() is .Some(s) {
+                return (ChatEntry { sender: .Bot, text: s, tool: "approved" }, "EXECUTED", .Tool)
+            }
+        }
+        if parsed.get_view("message") is .Some(mv) {
+            if mv.as_str() is .Some(s) {
+                return (ChatEntry { sender: .Bot, text: s, tool: verb }, "READY", .Idle)
+            }
+        }
+        if parsed.get_view("detail") is .Some(dv) {
+            if dv.as_str() is .Some(s) {
+                return (ChatEntry { sender: .Bot, text: s }, "ERROR", .Error)
+            }
+        }
+    }
+    (ChatEntry { sender: .Bot, text: "Approval HTTP ${resp.status}: $body" }, "READY", .Idle)
+}
+
+priv fn fetch_memory_summary(base_url: str, api_key: str) -> (ChatEntry, str, OrbState) needs { http.Client } {
+    let req: http.ClientRequest = match with_auth_get("${base_url}/memory", api_key) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Memory error: $e" }, "ERROR", .Error),
+    }
+    let resp: http.ClientResponse = match try http.Client.execute(req) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Could not load memory: ${e.describe()}" }, "OFFLINE", .Error),
+    }
+    let body: str = (try resp.text()).ok() ?? ""
+    if !resp.is_ok() { return (ChatEntry { sender: .Bot, text: "Memory HTTP ${resp.status}: $body" }, "ERROR", .Error) }
+    let .Some(parsed) = (try std.json.Value.parse(body)).ok() else {
+        return (ChatEntry { sender: .Bot, text: body, tool: "memory" }, "READY", .Idle)
+    }
+    let .Some(arr) = parsed.get_view("memories") else {
+        return (ChatEntry { sender: .Bot, text: "No saved memories yet.", tool: "memory" }, "READY", .Idle)
+    }
+    if arr.len() == 0 {
+        return (ChatEntry { sender: .Bot, text: "No saved memories yet.", tool: "memory" }, "READY", .Idle)
+    }
+    let lines: Vec<str> = []
+    for i in 0..arr.len() {
+        if arr.at_view(i) is .Some(item) {
+            let k: str = match item.get_view("key") { .Some(kv) => kv.as_str() ?? "?", .None => "?" }
+            let val: str = match item.get_view("value") { .Some(vv) => json_preview(vv), .None => "" }
+            lines.push("- ${k}: ${val}")
+        }
+    }
+    (ChatEntry { sender: .Bot, text: "Saved memories:\n${std.text.join(lines, "\n")}", tool: "memory" }, "READY", .Idle)
+}
+
+priv fn fetch_actions_summary(base_url: str, api_key: str) -> (ChatEntry, str, OrbState) needs { http.Client } {
+    let req: http.ClientRequest = match with_auth_get("${base_url}/actions", api_key) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Actions error: $e" }, "ERROR", .Error),
+    }
+    let resp: http.ClientResponse = match try http.Client.execute(req) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Could not load audit log: ${e.describe()}" }, "OFFLINE", .Error),
+    }
+    let body: str = (try resp.text()).ok() ?? ""
+    if !resp.is_ok() { return (ChatEntry { sender: .Bot, text: "Actions HTTP ${resp.status}: $body" }, "ERROR", .Error) }
+    let .Some(parsed) = (try std.json.Value.parse(body)).ok() else {
+        return (ChatEntry { sender: .Bot, text: body, tool: "actions" }, "READY", .Idle)
+    }
+    let .Some(arr) = parsed.get_view("actions") else {
+        return (ChatEntry { sender: .Bot, text: "No actions logged yet.", tool: "actions" }, "READY", .Idle)
+    }
+    if arr.len() == 0 {
+        return (ChatEntry { sender: .Bot, text: "No actions logged yet.", tool: "actions" }, "READY", .Idle)
+    }
+    let lines: Vec<str> = []
+    let start: u64 = if arr.len() > 10 { arr.len() - 10 } else { 0 }
+    for i in start..arr.len() {
+        if arr.at_view(i) is .Some(item) {
+            let tool: str = match item.get_view("tool") { .Some(v) => v.as_str() ?? "?", .None => "?" }
+            let risk: str = match item.get_view("risk") { .Some(v) => v.as_str() ?? "", .None => "" }
+            let st: str = match item.get_view("status") { .Some(v) => v.as_str() ?? "", .None => "" }
+            lines.push("- ${tool} [${risk}] -> ${st}")
+        }
+    }
+    (ChatEntry { sender: .Bot, text: "Recent actions:\n${std.text.join(lines, "\n")}", tool: "actions" }, "READY", .Idle)
+}
+
+priv fn fetch_social_summary(base_url: str, api_key: str) -> (ChatEntry, str, OrbState) needs { http.Client } {
+    let req: http.ClientRequest = match with_auth_get("${base_url}/social", api_key) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Social error: $e" }, "ERROR", .Error),
+    }
+    let resp: http.ClientResponse = match try http.Client.execute(req) {
+        .Ok(r) => r,
+        .Err(e) => return (ChatEntry { sender: .Bot, text: "Could not load drafts: ${e.describe()}" }, "OFFLINE", .Error),
+    }
+    let body: str = (try resp.text()).ok() ?? ""
+    if !resp.is_ok() { return (ChatEntry { sender: .Bot, text: "Social HTTP ${resp.status}: $body" }, "ERROR", .Error) }
+    let .Some(parsed) = (try std.json.Value.parse(body)).ok() else {
+        return (ChatEntry { sender: .Bot, text: body, tool: "social" }, "READY", .Idle)
+    }
+    let .Some(arr) = parsed.get_view("drafts") else {
+        return (ChatEntry { sender: .Bot, text: "No social drafts yet. Switch to SOCIAL MGR and ask for a script or post!", tool: "social" }, "READY", .Idle)
+    }
+    if arr.len() == 0 {
+        return (ChatEntry { sender: .Bot, text: "No social drafts yet. Switch to SOCIAL MGR and ask for a script or post!", tool: "social" }, "READY", .Idle)
+    }
+    let lines: Vec<str> = []
+    for i in 0..arr.len() {
+        if arr.at_view(i) is .Some(item) {
+            let id: str = match item.get_view("id") { .Some(v) => v.as_str() ?? "?", .None => "?" }
+            let plat: str = match item.get_view("platform") { .Some(v) => v.as_str() ?? "", .None => "" }
+            let topic: str = match item.get_view("topic") { .Some(v) => v.as_str() ?? "", .None => "" }
+            lines.push("- [${id}] ${plat}: ${topic}")
+        }
+    }
+    (ChatEntry { sender: .Bot, text: "Social drafts:\n${std.text.join(lines, "\n")}", tool: "social" }, "READY", .Idle)
+}
+
+priv fn request_voice(base_url: str, api_key: str) -> Result<str, str> needs { http.Client } {
+    let url: str = "${base_url}/voice/listen"
+    let payload: str = std.json.encode(VoicePayload { timeout: 5 })
+    let req: http.ClientRequest = match with_auth_post_json(url, api_key, payload) {
+        .Ok(r) => r,
+        .Err(e) => return .Err("Voice request error: $e"),
+    }
+    let resp: http.ClientResponse = match try http.Client.execute(req) {
+        .Ok(r) => r,
+        .Err(e) => return .Err("Could not reach voice endpoint: ${e.describe()}"),
+    }
+    let body: str = (try resp.text()).ok() ?? ""
+    if (try std.json.Value.parse(body)).ok() is .Some(parsed) {
+        if parsed.get_view("text") is .Some(tv) {
+            if tv.as_str() is .Some(spoken) {
+                let clean: str = spoken.trim().clone()
+                if !clean.is_empty() { return .Ok(clean) }
+            }
+        }
+        if parsed.get_view("message") is .Some(mv) {
+            if mv.as_str() is .Some(msg) {
+                return .Err(msg)
+            }
+        }
+    }
+    .Err("Voice unavailable (HTTP ${resp.status}).")
+}
+
+/// GPU-animated Ultron Neural Core Orb using Vulkan `Drift.Spin` and `Drift.Breathe` strokes.
+priv fn paint_ultron_orb(
+    mut c: ui.canvas.Ctx,
+    primary: ui.Color,
+    secondary: ui.Color,
+    orb: OrbState,
+) {
+    let cx: f32 = 118.0
+    let cy: f32 = 118.0
+    let center: ui.canvas.Pt = ui.canvas.Pt.new(cx, cy)
+    let tau: f32 = 6.2831853
+
+    let (c1, c2, spin_mul, pulse_ns): (ui.Color, ui.Color, f32, u64) = match orb {
+        .Idle => (primary, secondary, 1.0, 2_800_000_000u64),
+        .Listening => (ui.Color.srgb(52, 211, 153, 1.0), primary, 2.2, 1_100_000_000u64),
+        .Thinking => (primary, secondary, 4.2, 750_000_000u64),
+        .Speaking => (ui.Color.srgb(255, 255, 255, 1.0), primary, 3.0, 650_000_000u64),
+        .Tool => (secondary, primary, 2.8, 950_000_000u64),
+        .Approval => (ui.Color.srgb(245, 158, 11, 1.0), ui.Color.srgb(251, 191, 36, 1.0), 2.0, 800_000_000u64),
+        .Error => (ui.Color.srgb(239, 68, 68, 1.0), ui.Color.srgb(127, 29, 29, 1.0), 0.6, 550_000_000u64),
+    }
+
+    // 1. Ambient outer halo ring (breathing)
+    let halo_st = ui.canvas.StrokeStyle {
+        width: 14.0,
+        ink: c1.with_alpha(0.14),
+        caps: 1u32,
+        drift: .Breathe { period_ns: pulse_ns, low: 0.35 },
+    }
+    c.arc(center, 96.0, 0.0, tau, halo_st)
+
+    // 2. Outer HUD compass tick ring (24 precision ticks)
+    let tick_ink = c1.with_alpha(0.55)
+    for i in 0..24u64 {
+        let ang: f32 = (i.to_f32() / 24.0) * tau
+        let cos_a: f32 = std.f32.cos(ang)
+        let sin_a: f32 = std.f32.sin(ang)
+        let is_major: bool = (i % 6) == 0
+        let r_in: f32 = if is_major { 92.0 } else { 98.0 }
+        let r_out: f32 = 108.0
+        let p0 = ui.canvas.Pt.new(cx + cos_a * r_in, cy + sin_a * r_in)
+        let p1 = ui.canvas.Pt.new(cx + cos_a * r_out, cy + sin_a * r_out)
+        c.line(p0, p1, ui.canvas.StrokeStyle {
+            width: if is_major { 2.8 } else { 1.3 },
+            ink: if is_major { c1.with_alpha(0.95) } else { tick_ink },
+            caps: 1u32,
+        })
+    }
+
+    // 3. Counter-rotating outer segmented arc ring
+    let r1_st = ui.canvas.StrokeStyle {
+        width: 3.0,
+        ink: c1.with_alpha(0.9),
+        caps: 1u32,
+        drift: .Spin { rad_per_s: 0.55 * spin_mul },
+    }
+    c.arc(center, 86.0, 0.2, 2.2, r1_st)
+    c.arc(center, 86.0, 3.3, 5.4, r1_st)
+
+    // 4. Mid secondary neural ring spinning reverse
+    let r2_st = ui.canvas.StrokeStyle {
+        width: 2.2,
+        ink: c2.with_alpha(0.85),
+        caps: 1u32,
+        drift: .Spin { rad_per_s: -0.95 * spin_mul },
+    }
+    c.arc(center, 72.0, 0.0, 1.5, r2_st)
+    c.arc(center, 72.0, 2.1, 3.6, r2_st)
+    c.arc(center, 72.0, 4.2, 5.6, r2_st)
+
+    // 5. Fast inner synapse arcs
+    let r3_st = ui.canvas.StrokeStyle {
+        width: 4.0,
+        ink: c1,
+        caps: 1u32,
+        drift: .Spin { rad_per_s: 1.7 * spin_mul },
+    }
+    c.arc(center, 54.0, 0.0, 1.35, r3_st)
+    c.arc(center, 54.0, 2.2, 3.55, r3_st)
+    c.arc(center, 54.0, 4.3, 5.75, r3_st)
+
+    // 6. Inner plasma containment ring (breathing)
+    let inner_glow = ui.canvas.StrokeStyle {
+        width: 10.0,
+        ink: c2.with_alpha(0.45),
+        caps: 1u32,
+        drift: .Breathe { period_ns: pulse_ns, low: 0.45 },
+    }
+    c.arc(center, 38.0, 0.0, tau, inner_glow)
+
+    // 7. Bright neural core ring + crisp white center spark
+    let core_ring = ui.canvas.StrokeStyle {
+        width: 8.5,
+        ink: c1,
+        caps: 1u32,
+        drift: .Breathe { period_ns: pulse_ns, low: 0.65 },
+    }
+    c.arc(center, 22.0, 0.0, tau, core_ring)
+
+    let hot_core = ui.canvas.StrokeStyle {
+        width: 12.0,
+        ink: ui.Color.srgb(255, 250, 248, 0.95),
+        caps: 1u32,
+        drift: .Breathe { period_ns: pulse_ns, low: 0.55 },
+    }
+    c.arc(center, 8.0, 0.0, tau, hot_core)
+
+    // 8. Geometric reactor core triangle inside the orb
+    let top_p = ui.canvas.Pt.new(cx, cy - 30.0)
+    let bl_p = ui.canvas.Pt.new(cx - 26.0, cy + 16.0)
+    let br_p = ui.canvas.Pt.new(cx + 26.0, cy + 16.0)
+    c.tri(top_p, bl_p, br_p, c1.with_alpha(0.32), c2.with_alpha(0.24), ui.Color.srgb(255, 255, 255, 0.25), 0u32)
+}
+
+priv fn draw_gui(s: GuiState, mut v: ui.View<Msg>) {
+    let (bg_root, bg_panel, bg_card, bg_user, accent1, accent2, bg_chip) = theme_palette(s.theme)
+    let fg_main: ui.Color = ui.Color.srgb(248, 250, 252, 1.0)
+    let fg_muted: ui.Color = ui.Color.srgb(156, 163, 175, 1.0)
+    let fg_dark: ui.Color = ui.Color.srgb(10, 10, 14, 1.0)
+    let bg_approve: ui.Color = ui.Color.srgb(16, 185, 129, 1.0)
+    let bg_deny: ui.Color = ui.Color.srgb(220, 38, 38, 1.0)
+
+    let root_style = v.style(ui.Style.plain().with_bg(bg_root).with_pad_all(14.0))
+    let hud_col_style = v.style(ui.Style.plain().with_bg(bg_panel).with_radius(14.0).with_pad_all(14.0))
+    let stream_panel_style = v.style(ui.Style.plain().with_bg(bg_panel).with_radius(14.0).with_pad_all(14.0))
+    let title_style = v.style(
+        ui.Style.plain().with_color(accent1).with_font(ui.Font { size_pt: 20.0, face: 3u8, explicit_face: true })
+    )
+    let section_style = v.style(
+        ui.Style.plain().with_color(fg_muted).with_font(ui.Font { size_pt: 10.0, face: 2u8, explicit_face: true })
+    )
+    let status_pill_style = v.style(
+        ui.Style.plain()
+            .with_bg(if s.orb == .Approval { ui.Color.srgb(180, 83, 9, 1.0) } else if s.orb == .Listening { ui.Color.srgb(6, 95, 70, 1.0) } else { bg_chip })
+            .with_color(fg_main)
+            .with_radius(8.0)
+            .with_pad_xy(10.0, 5.0)
+            .with_font(ui.Font { size_pt: 11.0, face: 2u8, explicit_face: true })
+    )
+    let chip_style = v.style(
+        ui.Style.plain().with_bg(bg_chip).with_color(fg_main).with_radius(8.0).with_pad_xy(10.0, 6.0).with_font(ui.Font { size_pt: 11.0 })
+    )
+    let active_chip_style = v.style(
+        ui.Style.plain().with_bg(accent1).with_color(fg_dark).with_radius(8.0).with_pad_xy(10.0, 6.0).with_font(ui.Font { size_pt: 11.0, face: 2u8, explicit_face: true })
+    )
+    let voice_on_style = v.style(
+        ui.Style.plain().with_bg(ui.Color.srgb(16, 185, 129, 1.0)).with_color(fg_dark).with_radius(10.0).with_pad_xy(12.0, 9.0).with_font(ui.Font { size_pt: 12.0, face: 2u8, explicit_face: true })
+    )
+    let voice_off_style = v.style(
+        ui.Style.plain().with_bg(accent1).with_color(fg_dark).with_radius(10.0).with_pad_xy(12.0, 9.0).with_font(ui.Font { size_pt: 12.0, face: 2u8, explicit_face: true })
+    )
+    let user_bubble_style = v.style(
+        ui.Style.plain().with_bg(bg_user).with_color(fg_main).with_radius(12.0).with_pad_xy(13.0, 9.0)
+    )
+    let bot_bubble_style = v.style(
+        ui.Style.plain().with_bg(bg_card).with_color(fg_main).with_radius(12.0).with_pad_xy(13.0, 9.0)
+    )
+    let msg_text_style = v.style(ui.Style.plain().with_color(fg_main))
+    let tool_badge_style = v.style(
+        ui.Style.plain().with_color(accent1).with_font(ui.Font { size_pt: 10.0, face: 2u8, explicit_face: true })
+    )
+    let input_style = v.style(
+        ui.Style.plain().with_bg(bg_panel).with_color(fg_main).with_radius(10.0).with_pad_xy(12.0, 8.0)
+    )
+    let send_style = v.style(
+        ui.Style.plain().with_bg(accent1).with_color(fg_dark).with_radius(10.0).with_pad_xy(16.0, 9.0).with_font(ui.Font { size_pt: 12.0, face: 2u8, explicit_face: true })
+    )
+    let talk_style = v.style(
+        ui.Style.plain().with_bg(bg_chip).with_color(fg_main).with_radius(10.0).with_pad_xy(12.0, 9.0)
+    )
+    let approve_style = v.style(
+        ui.Style.plain().with_bg(bg_approve).with_color(fg_dark).with_radius(8.0).with_pad_xy(12.0, 6.0)
+    )
+    let deny_style = v.style(
+        ui.Style.plain().with_bg(bg_deny).with_color(fg_main).with_radius(8.0).with_pad_xy(12.0, 6.0)
+    )
+    let sw_crimson = v.style(ui.Style.plain().with_bg(ui.Color.srgb(239, 68, 68, 1.0)).with_radius(9.0).with_pad_all(9.0))
+    let sw_cyan = v.style(ui.Style.plain().with_bg(ui.Color.srgb(56, 189, 248, 1.0)).with_radius(9.0).with_pad_all(9.0))
+    let sw_matrix = v.style(ui.Style.plain().with_bg(ui.Color.srgb(34, 197, 94, 1.0)).with_radius(9.0).with_pad_all(9.0))
+    let sw_violet = v.style(ui.Style.plain().with_bg(ui.Color.srgb(168, 85, 247, 1.0)).with_radius(9.0).with_pad_all(9.0))
+    let sw_amber = v.style(ui.Style.plain().with_bg(ui.Color.srgb(245, 158, 11, 1.0)).with_radius(9.0).with_pad_all(9.0))
+    let sw_ice = v.style(ui.Style.plain().with_bg(ui.Color.srgb(103, 232, 249, 1.0)).with_radius(9.0).with_pad_all(9.0))
+    let sw_gold = v.style(ui.Style.plain().with_bg(ui.Color.srgb(234, 179, 8, 1.0)).with_radius(9.0).with_pad_all(9.0))
+
+    let cur_orb: OrbState = s.orb
+    let p1: ui.Color = accent1
+    let p2: ui.Color = accent2
+
+    v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
+
+    v.row("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
+        // ============ LEFT: ULTRON NEURAL CORE HUD ============
+        v.col("hud_col", ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, gap: 10.0, align: .Center, style: hud_col_style }) { mut v =>
+            v.text("hud_brand", "ULTRON // CORE", title_style)
+
+            // GPU-animated Neural Orb (click to toggle hands-free voice loop!)
+            v.stack("orb_hit", ui.Box { w: .Fixed { pt: 236.0 }, h: .Fixed { pt: 236.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(Msg.ToggleVoiceLoop)
+                v.canvas("orb_canvas", ui.Size { w: 236.0, h: 236.0 }, { mut c, _t =>
+                    paint_ultron_orb(mut c, p1, p2, cur_orb)
+                })
+            }
+
+            v.text("orb_state_lbl", "${orb_badge(s.orb)}  •  ${mode_label(s.mode)}", status_pill_style)
+
+            v.button_styled(
+                "voice_loop_btn",
+                if s.voice_loop { "VOICE LOOP: ON  (Tap Orb to Stop)" } else { "START HANDS-FREE VOICE" },
+                if s.voice_loop { voice_on_style } else { voice_off_style },
+                Msg.ToggleVoiceLoop,
+            )
+
+            v.text("mode_hdr", "SPECIALIST MODE", section_style)
+            v.row("mode_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .Center }) { mut v =>
+                v.button_styled("m_buddy", "Buddy", if s.mode == .Buddy { active_chip_style } else { chip_style }, Msg.SetMode(.Buddy))
+                v.button_styled("m_code", "Coding", if s.mode == .Coding { active_chip_style } else { chip_style }, Msg.SetMode(.Coding))
+            }
+            v.row("mode_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .Center }) { mut v =>
+                v.button_styled("m_video", "Video Edit", if s.mode == .Video { active_chip_style } else { chip_style }, Msg.SetMode(.Video))
+                v.button_styled("m_social", "Social Mgr", if s.mode == .Social { active_chip_style } else { chip_style }, Msg.SetMode(.Social))
+            }
+
+            v.text("theme_hdr", "7 CORE THEMES", section_style)
+            v.row("swatches", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                v.button_styled("t_crim", "", sw_crimson, Msg.SetTheme(.Crimson))
+                v.button_styled("t_cyan", "", sw_cyan, Msg.SetTheme(.Cyan))
+                v.button_styled("t_mat", "", sw_matrix, Msg.SetTheme(.Matrix))
+                v.button_styled("t_vio", "", sw_violet, Msg.SetTheme(.Violet))
+                v.button_styled("t_amb", "", sw_amber, Msg.SetTheme(.Amber))
+                v.button_styled("t_ice", "", sw_ice, Msg.SetTheme(.Ice))
+                v.button_styled("t_gld", "", sw_gold, Msg.SetTheme(.Gold))
+            }
+
+            v.text("cmd_hdr", "QUICK COMMANDS", section_style)
+            v.row("q_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .Center }) { mut v =>
+                v.button_styled("q_brief", "Brief", chip_style, Msg.QuickPrompt("morning brief"))
+                v.button_styled("q_stat", "Status", chip_style, Msg.QuickPrompt("system status"))
+                v.button_styled("q_git", "Git", chip_style, Msg.QuickPrompt("git status"))
+            }
+            v.row("q_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .Center }) { mut v =>
+                v.button_styled("q_files", "Files", chip_style, Msg.QuickPrompt("list files"))
+                v.button_styled("q_drafts", "Drafts", chip_style, Msg.ShowDrafts)
+                v.button_styled("q_mem", "Memory", chip_style, Msg.ShowMemory)
+            }
+            v.row("q_r3", ui.Box { w: .Fill, h: .Hug, gap: 6.0, justify: .Center }) { mut v =>
+                v.button_styled("q_act", "Audit Log", chip_style, Msg.ShowActions)
+                v.button_styled("q_time", "Time", chip_style, Msg.QuickPrompt("what time is it"))
+            }
+        }
+
+        // ============ RIGHT: COMMAND STREAM ============
+        v.col("right_col", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("topbar", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: hud_col_style }) { mut v =>
+                v.row("tb_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.text("tb_title", "JARVIS ULTIMATE AI", title_style)
+                    v.text("tb_status", s.status, section_style)
+                }
+                v.row("tb_r", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.button_styled(
+                        "speak_btn",
+                        if s.speak_replies { "TTS Reply: ON" } else { "TTS Reply: OFF" },
+                        if s.speak_replies { active_chip_style } else { chip_style },
+                        Msg.ToggleSpeak,
+                    )
+                }
+            }
+
+            v.scroll("chat_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: stream_panel_style }) { mut v =>
+                for i in 0..s.messages.len() {
+                    let entry: view ChatEntry = s.messages[i]
+                    let row_key: str = "msg_row_$i"
+                    let bub_key: str = "msg_bub_$i"
+                    let txt_key: str = "msg_txt_$i"
+                    match entry.sender {
+                        .User => {
+                            v.row(row_key, ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                                v.col(bub_key, ui.Box { w: .Hug, max_w: 560.0, style: user_bubble_style }) { mut v =>
+                                    v.text(txt_key, entry.text, msg_text_style)
+                                }
+                            }
+                        },
+                        .Bot => {
+                            v.row(row_key, ui.Box { w: .Fill, h: .Hug, justify: .Start }) { mut v =>
+                                v.col(bub_key, ui.Box { w: .Hug, max_w: 660.0, gap: 6.0, style: bot_bubble_style }) { mut v =>
+                                    if !entry.tool.is_empty() {
+                                        let badge_txt: str = if !entry.approval_id.is_empty() && !entry.approval_done {
+                                            "APPROVAL REQUIRED: ${entry.tool}"
+                                        } else {
+                                            "MODULE: ${entry.tool}"
+                                        }
+                                        v.text("tool_$i", badge_txt, tool_badge_style)
+                                    }
+                                    v.text(txt_key, entry.text, msg_text_style)
+                                    if !entry.approval_id.is_empty() && !entry.approval_done {
+                                        let aid: str = entry.approval_id.clone()
+                                        v.row("apr_row_$i", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                                            v.button_styled("apr_yes_$i", "Approve (Yes)", approve_style, Msg.Approve(i, aid.clone()))
+                                            v.button_styled("apr_no_$i", "Deny (No)", deny_style, Msg.Deny(i, aid))
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    }
+                }
+            }
+
+            v.row("composer", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.button_styled("talk_btn", "Talk 5s", talk_style, Msg.VoiceOnce)
+                v.field(
+                    "chat_input",
+                    "Speak or type ANY command (chat, code, ffmpeg video edit, social drafts)...",
+                    s.input,
+                    ui.FieldSpec { w: .Fill, h: .Fixed { pt: 42.0 }, style: input_style },
+                    { move val => Msg.InputChanged(val) },
+                )
+                v.button_styled("send_btn", "Send", send_style, Msg.Send)
+            }
+        }
+    }
+}
+
+priv fn mark_approval_done(mut s: GuiState, idx: u64) {
+    if idx < s.messages.len() {
+        s.messages[idx].approval_done = true
+    }
+}
+
+priv fn is_voice_stop_phrase(text: str) -> bool {
+    let l: str = std.text.ascii_lower_str(text.trim())
+    l == "stop listening" || l == "pause voice" || l == "exit voice" || l == "stop voice mode"
+}
+
+pub fn main() -> u8 {
+    let fetch_cfg: http.ClientFetchConfig = http.ClientFetchConfig {
+        allow_http: true,
+        allow_private_ips: true,
+    }
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, http.ClientFetch(fetch_cfg), ui.WindowHost } {
+        let (base_url, api_key) = load_gui_config()
+        let initial: GuiState = GuiState {
+            base_url,
+            api_key,
+            session_id: "ultron_desktop",
+            status: "NEURAL CORE READY",
+            orb: .Idle,
+            mode: .Buddy,
+            theme: .Crimson,
+            speak_replies: true,
+            voice_loop: false,
+            messages: [
+                ChatEntry {
+                    sender: .Bot,
+                    text: "ULTRON // Neural Core online. Tap the orb for hands-free voice, or switch modes: Buddy (talk), Coding (workspace agent), Video Studio (ffmpeg edits), or Social Mgr (drafts & scripts).",
+                    tool: "core",
+                },
+            ],
+        }
+        ui.app.run(
+            "ULTRON // Jarvis Ultimate AI",
+            1160.0,
+            720.0,
+            move initial,
+            draw_gui,
+            { mut s, move msg, mut cmds =>
+                match move msg {
+                    Msg.InputChanged(next) => s.input = next,
+                    Msg.SetMode(m) => {
+                        s.mode = m
+                        s.status = "MODE: ${mode_label(m)}"
+                    },
+                    Msg.SetTheme(t) => s.theme = t,
+                    Msg.ToggleSpeak => s.speak_replies = !s.speak_replies,
+                    Msg.ToggleVoiceLoop => {
+                        s.voice_loop = !s.voice_loop
+                        if s.voice_loop {
+                            s.orb = .Listening
+                            s.status = "HANDS-FREE ACTIVE"
+                            cmds.after(std.time.millis(250), Msg.VoiceStep)
+                        } else {
+                            s.orb = .Idle
+                            s.status = "VOICE LOOP PAUSED"
+                        }
+                    },
+                    Msg.VoiceOnce => {
+                        s.orb = .Listening
+                        s.status = "LISTENING (5s)..."
+                        match request_voice(s.base_url, s.api_key) {
+                            .Ok(spoken) => {
+                                s.messages.push(ChatEntry { sender: .User, text: spoken.clone() })
+                                s.orb = .Thinking
+                                let (reply, st, next_orb) = send_chat(s.base_url, s.api_key, s.session_id, spoken, s.mode, true)
+                                s.status = st
+                                s.orb = next_orb
+                                s.messages.push(move reply)
+                            },
+                            .Err(e) => {
+                                s.orb = .Error
+                                s.status = "VOICE ERROR"
+                                s.messages.push(ChatEntry { sender: .Bot, text: e, tool: "voice" })
+                            },
+                        }
+                    },
+                    Msg.VoiceStep => {
+                        if s.voice_loop {
+                            s.orb = .Listening
+                            match request_voice(s.base_url, s.api_key) {
+                                .Ok(spoken) => {
+                                    if is_voice_stop_phrase(spoken) {
+                                        s.voice_loop = false
+                                        s.orb = .Idle
+                                        s.status = "VOICE LOOP PAUSED"
+                                        s.messages.push(ChatEntry { sender: .Bot, text: "Hands-free voice paused.", tool: "voice" })
+                                    } else {
+                                        s.messages.push(ChatEntry { sender: .User, text: spoken.clone() })
+                                        s.orb = .Thinking
+                                        let (reply, st, next_orb) = send_chat(s.base_url, s.api_key, s.session_id, spoken, s.mode, true)
+                                        s.status = st
+                                        s.orb = next_orb
+                                        s.messages.push(move reply)
+                                        if s.voice_loop {
+                                            cmds.after(std.time.millis(350), Msg.VoiceStep)
+                                        }
+                                    }
+                                },
+                                .Err(_) => {
+                                    if s.voice_loop {
+                                        s.orb = .Listening
+                                        s.status = "LISTENING..."
+                                        cmds.after(std.time.millis(600), Msg.VoiceStep)
+                                    }
+                                },
+                            }
+                        }
+                    },
+                    Msg.Send => {
+                        let prompt: str = s.input.trim().clone()
+                        if !prompt.is_empty() {
+                            s.input = ""
+                            s.orb = .Thinking
+                            s.status = "THINKING..."
+                            s.messages.push(ChatEntry { sender: .User, text: prompt.clone() })
+                            let (reply, st, next_orb) = send_chat(s.base_url, s.api_key, s.session_id, prompt, s.mode, s.speak_replies)
+                            s.status = st
+                            s.orb = next_orb
+                            s.messages.push(move reply)
+                        }
+                    },
+                    Msg.QuickPrompt(prompt) => {
+                        s.orb = .Thinking
+                        s.status = "RUNNING..."
+                        s.messages.push(ChatEntry { sender: .User, text: prompt.clone() })
+                        let (reply, st, next_orb) = send_chat(s.base_url, s.api_key, s.session_id, prompt, s.mode, s.speak_replies)
+                        s.status = st
+                        s.orb = next_orb
+                        s.messages.push(move reply)
+                    },
+                    Msg.ShowMemory => {
+                        let (reply, st, next_orb) = fetch_memory_summary(s.base_url, s.api_key)
+                        s.status = st
+                        s.orb = next_orb
+                        s.messages.push(move reply)
+                    },
+                    Msg.ShowActions => {
+                        let (reply, st, next_orb) = fetch_actions_summary(s.base_url, s.api_key)
+                        s.status = st
+                        s.orb = next_orb
+                        s.messages.push(move reply)
+                    },
+                    Msg.ShowDrafts => {
+                        let (reply, st, next_orb) = fetch_social_summary(s.base_url, s.api_key)
+                        s.status = st
+                        s.orb = next_orb
+                        s.messages.push(move reply)
+                    },
+                    Msg.Approve(idx, aid) => {
+                        mark_approval_done(mut s, idx)
+                        let (reply, st, next_orb) = decide_approval(s.base_url, s.api_key, aid, true)
+                        s.status = st
+                        s.orb = next_orb
+                        s.messages.push(move reply)
+                    },
+                    Msg.Deny(idx, aid) => {
+                        mark_approval_done(mut s, idx)
+                        let (reply, st, next_orb) = decide_approval(s.base_url, s.api_key, aid, false)
+                        s.status = st
+                        s.orb = next_orb
+                        s.messages.push(move reply)
+                    },
+                    Msg.Quit => cmds.quit(),
+                }
+            },
+        )
+    }
+}

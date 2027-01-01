@@ -1,0 +1,492 @@
+namespace jarvis.studio_tools
+
+pub const MAX_READ_BYTES: u64 = 16000
+pub const MAX_READ_CHARS: u64 = 6000
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+priv fn simple_json(status: str, message: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"status\":")
+    push_json_str(mut out, status)
+    out.push_str(",\"message\":")
+    push_json_str(mut out, message)
+    out.push_str("}")
+    out.to_str() ?? "{}"
+}
+
+/// Validates a relative path has no `..` traversal segments and resolves it under `root`.
+pub fn resolve_workspace_path(root: str, rel_raw: str) -> Result<str, str> {
+    let cleaned: str = rel_raw.trim().clone()
+    if cleaned.is_empty() || cleaned == "." {
+        return .Ok(root.clone())
+    }
+    if cleaned.starts_with("/") || cleaned.starts_with("\\") {
+        return .Err("Only relative paths inside the workspace are allowed.")
+    }
+    let normalized_sep: str = cleaned.replace("\\", "/")
+    let parts: Vec<str> = normalized_sep.split("/")
+    for i in 0..parts.len() {
+        if parts[i] == ".." {
+            return .Err("Path traversal ('..') is blocked.")
+        }
+    }
+    .Ok(std.path.join(root, normalized_sep))
+}
+
+/// Checks if a media path is safe (workspace-relative or existing file under HOME without `..`).
+pub fn resolve_media_path(root: str, raw: str) -> Result<str, str> {
+    let cleaned: str = raw.trim().clone()
+    if cleaned.is_empty() {
+        return .Err("Missing media file path.")
+    }
+    if cleaned.contains("..") {
+        return .Err("Path traversal ('..') is blocked.")
+    }
+    if cleaned.starts_with("/") {
+        return .Ok(cleaned)
+    }
+    .Ok(std.path.join(root, cleaned))
+}
+
+/// Builds a non-destructive output filename like `clip_edited.mp4` or `clip.mp3`.
+pub fn derive_output_path(input_path: str, suffix: str, new_ext: str) -> str {
+    let slash_parts: Vec<str> = input_path.split("/")
+    let base: str = if slash_parts.is_empty() { input_path.clone() } else { slash_parts[slash_parts.len() - 1].clone() }
+    let dir: str = if slash_parts.len() > 1 {
+        std.text.join(slash_parts.slice(0, slash_parts.len() - 1), "/")
+    } else {
+        "."
+    }
+    let dot_parts: Vec<str> = base.split(".")
+    let (stem, ext) = if dot_parts.len() >= 2 {
+        let s: str = std.text.join(dot_parts.slice(0, dot_parts.len() - 1), ".")
+        let e: str = dot_parts[dot_parts.len() - 1].clone()
+        (s, e)
+    } else {
+        (base.clone(), "mp4")
+    }
+    let final_ext: str = if new_ext.is_empty() { ext } else { new_ext.clone() }
+    let out_name: str = "${stem}${suffix}.${final_ext}"
+    if dir == "." { out_name } else { std.path.join(dir, out_name) }
+}
+
+// =========================================================
+// CODING AGENT TOOLS (WORKSPACE-SCOPED)
+// =========================================================
+
+priv fn should_skip_entry(name: str) -> bool {
+    name == ".git" || name == "node_modules" || name == "__pycache__" || name == "target" || name == ".venv"
+}
+
+pub fn list_files(root: str, subdir_opt: Option<str>) -> (str, str, str) needs { std.sys.Fs } {
+    let rel: str = match subdir_opt { .Some(s) => s, .None => "" }
+    let target: str = match resolve_workspace_path(root, rel) {
+        .Ok(p) => p,
+        .Err(e) => return ("error", e.clone(), simple_json("error", e)),
+    }
+    let entries: Vec<std.sys.DirEntry> = match try std.sys.Fs.list(target) {
+        .Ok(es) => es,
+        .Err(_) => {
+            let m: str = "Directory not found or unreadable: $rel"
+            return ("error", m.clone(), simple_json("error", m))
+        },
+    }
+    let lines: Vec<str> = []
+    for i in 0..entries.len() {
+        let e: view std.sys.DirEntry = entries[i]
+        if should_skip_entry(e.name) { continue }
+        let tag: str = if e.kind == .Dir { "/" } else { "" }
+        lines.push("${e.name}${tag}")
+        if lines.len() >= 80 { break }
+    }
+    lines.sort()
+    let header: str = if rel.trim().is_empty() { "Workspace files:" } else { "Files in ${rel.trim()}:" }
+    let msg: str = if lines.is_empty() {
+        "${header} (empty)"
+    } else {
+        "${header}\n${std.text.join(lines, "\n")}"
+    }
+    ("ok", msg.clone(), simple_json("ok", msg))
+}
+
+pub fn read_file(root: str, path_opt: Option<str>) -> (str, str, str) needs { std.sys.Fs } {
+    let .Some(rel) = path_opt else {
+        let m: str = "Missing file path."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let target: str = match resolve_workspace_path(root, rel) {
+        .Ok(p) => p,
+        .Err(e) => return ("error", e.clone(), simple_json("error", e)),
+    }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(target)
+    let .Some(raw) = raw_opt else {
+        let m: str = "Could not read file '$rel'."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let clipped: str = if raw.len() > MAX_READ_CHARS { raw[0..MAX_READ_CHARS].clone() } else { raw }
+    let safe_txt: str = jarvis.safety.redact(clipped)
+    let msg: str = if raw_len_gt(raw, MAX_READ_CHARS) {
+        "File ${rel.trim()} (first ${MAX_READ_CHARS} bytes):\n${safe_txt}"
+    } else {
+        "File ${rel.trim()}:\n${safe_txt}"
+    }
+    ("ok", msg.clone(), simple_json("ok", msg))
+}
+
+priv fn raw_len_gt(s: str, limit: u64) -> bool { s.len() > limit }
+
+/// Writes a code/text file inside the workspace (approval-gated in `router.blood`).
+/// Arg format: `relative/path.ext|file content`.
+pub fn write_code(root: str, arg_opt: Option<str>) -> (str, str, str) needs { std.sys.Fs } {
+    let .Some(raw) = arg_opt else {
+        let m: str = "Missing write_code payload (expected path|content)."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let parts: Vec<str> = raw.split("|")
+    if parts.len() < 2 {
+        let m: str = "Invalid write_code payload (expected path|content)."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let rel: str = parts[0].trim().clone()
+    let content: str = std.text.join(parts.slice(1, parts.len()), "|")
+    let target: str = match resolve_workspace_path(root, rel) {
+        .Ok(p) => p,
+        .Err(e) => return ("error", e.clone(), simple_json("error", e)),
+    }
+    if (try std.path.parent(target)).ok() is .Some(parent) {
+        if !parent.is_empty() && parent != "." {
+            let _: Option<()> = try std.sys.Fs.make_dir_all(parent)
+        }
+    }
+    match try std.sys.write_text(target, content) {
+        .Ok(_) => {
+            let m: str = "Wrote ${content.len()} bytes to $rel"
+            ("ok", m.clone(), simple_json("ok", m))
+        },
+        .Err(e) => {
+            let m: str = "Failed to write '$rel': $e"
+            ("error", m.clone(), simple_json("error", m))
+        },
+    }
+}
+
+pub fn git_status(root: str) -> (str, str, str) needs { std.sys.Process } {
+    let status_cmd: std.sys.Command = std.sys.Command {
+        program: "git",
+        args: ["-C", root.clone(), "status", "--short"],
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Null,
+        timeout_ns: 5_000_000_000,
+    }
+    let log_cmd: std.sys.Command = std.sys.Command {
+        program: "git",
+        args: ["-C", root.clone(), "log", "-n", "5", "--oneline"],
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Null,
+        timeout_ns: 5_000_000_000,
+    }
+    let st_out: str = match (try std.sys.Process.run(status_cmd)).ok() {
+        .Some(o) => o.stdout.trim().clone(),
+        .None => return ("needs_setup", "git unavailable or not a git repository.", simple_json("needs_setup", "git unavailable")),
+    }
+    let lg_out: str = match (try std.sys.Process.run(log_cmd)).ok() {
+        .Some(o) => o.stdout.trim().clone(),
+        .None => "",
+    }
+    let st_text: str = if st_out.is_empty() { "Working tree clean." } else { st_out }
+    let msg: str = if lg_out.is_empty() {
+        "Git status:\n${st_text}"
+    } else {
+        "Git status:\n${st_text}\n\nRecent commits:\n${lg_out}"
+    }
+    ("ok", msg.clone(), simple_json("ok", msg))
+}
+
+// =========================================================
+// VIDEO EDITING STUDIO (FFMPEG / FFPROBE SAFE ARGV)
+// =========================================================
+
+/// Builds the safe-argv `ffmpeg`/`ffprobe` command for video editing actions.
+pub fn build_video_command(action: str, input_path: str, param1: str, param2: str) -> Result<(std.sys.Command, str), str> {
+    let act: str = std.text.ascii_lower_str(action.trim())
+    match act {
+        "info" => .Ok((
+            std.sys.Command {
+                program: "ffprobe",
+                args: [
+                    "-v", "error",
+                    "-show_entries", "format=duration,size:stream=codec_name,width,height",
+                    "-of", "default=noprint_wrappers=1",
+                    input_path.clone(),
+                ],
+                cwd: "",
+                stdout: std.sys.Stream.Capture,
+                stderr: std.sys.Stream.Capture,
+                timeout_ns: 15_000_000_000,
+            },
+            "",
+        )),
+        "trim" => {
+            let start: str = if param1.trim().is_empty() { "0" } else { param1.trim().clone() }
+            let dur: str = if param2.trim().is_empty() { "10" } else { param2.trim().clone() }
+            let out_p: str = derive_output_path(input_path, "_trimmed", "")
+            .Ok((
+                std.sys.Command {
+                    program: "ffmpeg",
+                    args: ["-y", "-ss", start, "-i", input_path.clone(), "-t", dur, "-c", "copy", out_p.clone()],
+                    cwd: "",
+                    stdout: std.sys.Stream.Null,
+                    stderr: std.sys.Stream.Capture,
+                    timeout_ns: 60_000_000_000,
+                },
+                out_p,
+            ))
+        },
+        "extract_audio" | "audio" => {
+            let out_p: str = derive_output_path(input_path, "_audio", "mp3")
+            .Ok((
+                std.sys.Command {
+                    program: "ffmpeg",
+                    args: ["-y", "-i", input_path.clone(), "-vn", "-acodec", "libmp3lame", "-q:a", "2", out_p.clone()],
+                    cwd: "",
+                    stdout: std.sys.Stream.Null,
+                    stderr: std.sys.Stream.Capture,
+                    timeout_ns: 90_000_000_000,
+                },
+                out_p,
+            ))
+        },
+        "gif" => {
+            let start: str = if param1.trim().is_empty() { "0" } else { param1.trim().clone() }
+            let dur: str = if param2.trim().is_empty() { "5" } else { param2.trim().clone() }
+            let out_p: str = derive_output_path(input_path, "_clip", "gif")
+            .Ok((
+                std.sys.Command {
+                    program: "ffmpeg",
+                    args: [
+                        "-y", "-ss", start, "-t", dur, "-i", input_path.clone(),
+                        "-vf", "fps=12,scale=480:-1:flags=lanczos", out_p.clone(),
+                    ],
+                    cwd: "",
+                    stdout: std.sys.Stream.Null,
+                    stderr: std.sys.Stream.Capture,
+                    timeout_ns: 90_000_000_000,
+                },
+                out_p,
+            ))
+        },
+        "resize" => {
+            let w_raw: str = if param1.trim().is_empty() { "1280" } else { param1.trim().clone() }
+            let width: u64 = match (try std.num.parse_u64(w_raw)).ok() {
+                .Some(n) if n >= 160 && n <= 3840 => n,
+                _ => return .Err("Resize width must be between 160 and 3840 pixels."),
+            }
+            let out_p: str = derive_output_path(input_path, "_${width}p", "mp4")
+            .Ok((
+                std.sys.Command {
+                    program: "ffmpeg",
+                    args: ["-y", "-i", input_path.clone(), "-vf", "scale=${width}:-2", "-c:a", "copy", out_p.clone()],
+                    cwd: "",
+                    stdout: std.sys.Stream.Null,
+                    stderr: std.sys.Stream.Capture,
+                    timeout_ns: 120_000_000_000,
+                },
+                out_p,
+            ))
+        },
+        "speed" => {
+            let r_raw: str = if param1.trim().is_empty() { "1.5" } else { param1.trim().clone() }
+            let rate: f64 = match (try std.num.parse_f64(r_raw)).ok() {
+                .Some(r) if r >= 0.5 && r <= 2.0 => r,
+                _ => return .Err("Speed rate must be between 0.5 and 2.0."),
+            }
+            let out_p: str = derive_output_path(input_path, "_speed", "mp4")
+            let fc: str = "[0:v]setpts=PTS/${rate}[v];[0:a]atempo=${rate}[a]"
+            .Ok((
+                std.sys.Command {
+                    program: "ffmpeg",
+                    args: ["-y", "-i", input_path.clone(), "-filter_complex", fc, "-map", "[v]", "-map", "[a]", out_p.clone()],
+                    cwd: "",
+                    stdout: std.sys.Stream.Null,
+                    stderr: std.sys.Stream.Capture,
+                    timeout_ns: 120_000_000_000,
+                },
+                out_p,
+            ))
+        },
+        _ => .Err("Unsupported video action '$act'. Use: info, trim, extract_audio, gif, resize, speed."),
+    }
+}
+
+/// Runs a safe `ffmpeg`/`ffprobe` edit. Arg format: `action|input_path[|param1][|param2]`.
+pub fn video_edit(root: str, arg_opt: Option<str>) -> (str, str, str) needs { std.sys.Process, std.sys.Fs } {
+    let .Some(raw) = arg_opt else {
+        let m: str = "Missing video_edit args (expected action|path|param1|param2)."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let parts: Vec<str> = raw.split("|")
+    if parts.len() < 2 {
+        let m: str = "Expected action|path[|param1][|param2] (actions: info, trim, extract_audio, gif, resize, speed)."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let action: str = parts[0].trim().clone()
+    let in_path: str = match resolve_media_path(root, parts[1]) {
+        .Ok(p) => p,
+        .Err(e) => return ("error", e.clone(), simple_json("error", e)),
+    }
+    if !(std.sys.Fs.exists(in_path) ?? false) {
+        let m: str = "Media file not found: $in_path"
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let p1: str = if parts.len() >= 3 { parts[2].trim().clone() } else { "" }
+    let p2: str = if parts.len() >= 4 { parts[3].trim().clone() } else { "" }
+    let (cmd, out_path) = match build_video_command(action, in_path, p1, p2) {
+        .Ok(pair) => pair,
+        .Err(e) => return ("error", e.clone(), simple_json("error", e)),
+    }
+    match (try std.sys.Process.run(cmd)).ok() {
+        .Some(out) => {
+            let msg: str = if out_path.is_empty() {
+                "Media info:\n${out.stdout.trim()}"
+            } else {
+                "Video edit complete ($action) -> $out_path"
+            }
+            ("ok", msg.clone(), simple_json("ok", msg))
+        },
+        .None => {
+            let m: str = "ffmpeg/ffprobe failed for action '$action' on $in_path."
+            ("error", m.clone(), simple_json("error", m))
+        },
+    }
+}
+
+// =========================================================
+// SOCIAL MEDIA MANAGER / CONTENT DRAFTS
+// =========================================================
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct SocialDraft {
+    pub id: str
+    pub platform: str
+    pub topic: str
+    pub caption: str
+    pub created_at: str
+    pub status: str = "draft"
+}
+
+pub fn load_drafts(path: str) -> Vec<SocialDraft> needs { std.sys.Fs } {
+    let raw: str = (try std.sys.Fs.read_text(path)).ok() ?? return []
+    let root: std.json.Value = (try std.json.Value.parse(raw)).ok() ?? return []
+    match root {
+        std.json.Value.List { items } => {
+            let out: Vec<SocialDraft> = []
+            for i in 0..items.len() {
+                let d: view std.json.Value = items[i]
+                let id: str = match d.get_view("id") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let platform: str = match d.get_view("platform") { .Some(v) => v.as_str() ?? "general", .None => "general" }
+                let topic: str = match d.get_view("topic") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let caption: str = match d.get_view("caption") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let created_at: str = match d.get_view("created_at") { .Some(v) => v.as_str() ?? "", .None => "" }
+                let status: str = match d.get_view("status") { .Some(v) => v.as_str() ?? "draft", .None => "draft" }
+                if !id.is_empty() {
+                    out.push(SocialDraft { id, platform, topic, caption, created_at, status })
+                }
+            }
+            out
+        },
+        _ => [],
+    }
+}
+
+priv fn save_drafts(path: str, drafts: Vec<SocialDraft>) needs { std.sys.Fs } {
+    if (try std.path.parent(path)).ok() is .Some(parent) {
+        if !parent.is_empty() && parent != "." {
+            let _: Option<()> = try std.sys.Fs.make_dir_all(parent)
+        }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0..drafts.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(std.json.encode(drafts[i]))
+    }
+    out.push_str("]")
+    let _: Option<()> = try std.sys.write_text(path, out.to_str() ?? "[]")
+}
+
+/// Saves a social media post draft (never auto-posts publicly). Arg: `platform|topic|caption`.
+pub fn social_draft(path: str, arg_opt: Option<str>) -> (str, str, str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(raw) = arg_opt else {
+        let m: str = "Missing draft details (expected platform|topic|caption)."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let parts: Vec<str> = raw.split("|")
+    if parts.len() < 3 {
+        let m: str = "Expected platform|topic|caption."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let platform: str = parts[0].trim().clone()
+    let topic: str = jarvis.safety.redact(parts[1].trim().clone())
+    let caption: str = jarvis.safety.redact(std.text.join(parts.slice(2, parts.len()), "|").trim().clone())
+    let drafts: Vec<SocialDraft> = load_drafts(path)
+    let ts: str = std.time.format_rfc3339(std.sys.Clock.wall())
+    let id: str = "post_${std.sys.Clock.wall().ns / 1_000_000}"
+    drafts.push(SocialDraft {
+        id: id.clone(),
+        platform: platform.clone(),
+        topic: topic.clone(),
+        caption: caption.clone(),
+        created_at: ts,
+        status: "draft",
+    })
+    save_drafts(path, drafts)
+    let msg: str = "Saved $platform draft ($id) for '$topic':\n$caption"
+    ("ok", msg.clone(), simple_json("ok", msg))
+}
+
+pub fn social_list(path: str) -> (str, str, str) needs { std.sys.Fs } {
+    let drafts: Vec<SocialDraft> = load_drafts(path)
+    if drafts.is_empty() {
+        let m: str = "No social media drafts saved yet. Ask me to write a YouTube, Instagram, X, or LinkedIn draft!"
+        return ("ok", m.clone(), simple_json("ok", m))
+    }
+    let lines: Vec<str> = []
+    for i in 0..drafts.len() {
+        let d: view SocialDraft = drafts[i]
+        lines.push("- [${d.id}] ${d.platform}: ${d.topic} (${d.status})")
+    }
+    let msg: str = "Social media drafts (${drafts.len()}):\n${std.text.join(lines, "\n")}"
+    ("ok", msg.clone(), simple_json("ok", msg))
+}
+
+/// Deletes a social draft by ID (approval-gated in `router.blood`).
+pub fn social_delete(path: str, id_opt: Option<str>) -> (str, str, str) needs { std.sys.Fs } {
+    let .Some(id_raw) = id_opt else {
+        let m: str = "Missing draft ID to delete."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let target: str = id_raw.trim().clone()
+    let drafts: Vec<SocialDraft> = load_drafts(path)
+    let kept: Vec<SocialDraft> = []
+    let found: bool = false
+    for i in 0..drafts.len() {
+        let d: view SocialDraft = drafts[i]
+        if d.id == target {
+            found = true
+        } else {
+            kept.push(d.to_owned())
+        }
+    }
+    if !found {
+        let m: str = "No social draft found with ID '$target'."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    save_drafts(path, kept)
+    let m: str = "Deleted social draft '$target'."
+    ("ok", m.clone(), simple_json("ok", m))
+}

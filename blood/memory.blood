@@ -1,0 +1,360 @@
+namespace jarvis.memory
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct ShortTermEntry {
+    pub timestamp: str
+    pub user: str
+    pub assistant: str
+}
+
+/// Stored long-term memory entry; `value_json` holds raw JSON so arbitrary values round-trip.
+@derive(std.Eq, std.Show)
+pub struct LongTermEntry {
+    pub timestamp: str
+    pub value_json: str
+}
+
+@derive(std.Eq, std.Show)
+pub struct LongTermMatch {
+    pub key: str
+    pub timestamp: str
+    pub value_json: str
+}
+
+/// In-memory cache backed by `data/short_term.json` and `data/long_term.json`.
+pub struct MemoryStore {
+    pub short_term_path: str
+    pub long_term_path: str
+    pub max_short_term_per_session: u64
+    pub max_long_term_entries: u64
+    pub short_term: Map<str, Vec<ShortTermEntry>>
+    pub long_term: Map<str, LongTermEntry>
+}
+
+pub fn MemoryStore.new(
+    short_term_path: str,
+    long_term_path: str,
+    max_short_term_per_session: u64,
+    max_long_term_entries: u64,
+) -> MemoryStore {
+    MemoryStore {
+        short_term_path: short_term_path.clone(),
+        long_term_path: long_term_path.clone(),
+        max_short_term_per_session,
+        max_long_term_entries,
+        short_term: Map.new(),
+        long_term: Map.new(),
+    }
+}
+
+priv fn now_iso_utc() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+priv fn load_short_term_json(text: str) -> Map<str, Vec<ShortTermEntry>> {
+    let out: Map<str, Vec<ShortTermEntry>> = Map.new()
+    let parsed: std.json.Value = try {
+        std.json.Value.parse(text)?
+    } catch {
+        std.json.Bad { .. } => return out,
+    }
+    match parsed {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let session_id: str = keys[i].clone()
+                let entries: Vec<ShortTermEntry> = []
+                match values[i] {
+                    std.json.Value.List { items } => {
+                        for j in 0..items.len() {
+                            let item: view std.json.Value = items[j]
+                            let ts: str = match item.get_view("timestamp") {
+                                .Some(v) => v.as_str() ?? "",
+                                .None => "",
+                            }
+                            let user: str = match item.get_view("user") {
+                                .Some(v) => v.as_str() ?? "",
+                                .None => "",
+                            }
+                            let assistant: str = match item.get_view("assistant") {
+                                .Some(v) => v.as_str() ?? "",
+                                .None => "",
+                            }
+                            entries.push(ShortTermEntry { timestamp: ts, user, assistant })
+                        }
+                    },
+                    _ => (),
+                }
+                out.insert(move session_id, move entries)
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+priv fn load_long_term_json(text: str) -> Map<str, LongTermEntry> {
+    let out: Map<str, LongTermEntry> = Map.new()
+    let parsed: std.json.Value = try {
+        std.json.Value.parse(text)?
+    } catch {
+        std.json.Bad { .. } => return out,
+    }
+    match parsed {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let k: str = keys[i].clone()
+                let entry_val: view std.json.Value = values[i]
+                let ts: str = match entry_val.get_view("timestamp") {
+                    .Some(v) => v.as_str() ?? "",
+                    .None => "",
+                }
+                let value_json: str = match entry_val.get_view("value") {
+                    .Some(v) => v.encode(),
+                    .None => "null",
+                }
+                out.insert(move k, LongTermEntry { timestamp: ts, value_json })
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+/// Loads `short_term.json` and `long_term.json` from disk (tolerating missing/corrupt files).
+pub fn MemoryStore.load(mut store: MemoryStore) needs { std.sys.Fs } {
+    if (std.sys.Fs.exists(store.short_term_path) ?? false) {
+        let raw_st: str = try {
+            std.sys.Fs.read_text(store.short_term_path)?
+        } catch {
+            _ => "",
+        }
+        if !raw_st.is_empty() {
+            store.short_term = load_short_term_json(raw_st)
+        }
+    }
+    if (std.sys.Fs.exists(store.long_term_path) ?? false) {
+        let raw_lt: str = try {
+            std.sys.Fs.read_text(store.long_term_path)?
+        } catch {
+            _ => "",
+        }
+        if !raw_lt.is_empty() {
+            store.long_term = load_long_term_json(raw_lt)
+        }
+    }
+}
+
+priv fn json_escape_into(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+/// Encodes short-term memory in the exact JSON shape used by Python `app/core/memory.py`.
+pub fn MemoryStore.encode_short_term(store: MemoryStore) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{")
+    let first_session: bool = true
+    let keys: [str] = store.short_term.keys_view()
+    for i in 0..keys.len() {
+        if !first_session { out.push_str(",") }
+        first_session = false
+        let sid: str = keys[i]
+        json_escape_into(mut out, sid)
+        out.push_str(":[")
+        match store.short_term.get_view(sid) {
+            .Some(entries) => {
+                for j in 0..entries.len() {
+                    if j > 0 { out.push_str(",") }
+                    out.push_str(std.json.encode(entries[j]))
+                }
+            },
+            .None => (),
+        }
+        out.push_str("]")
+    }
+    out.push_str("}")
+    out.to_str() ?? "{}"
+}
+
+/// Encodes long-term memory in the exact JSON shape used by Python `app/core/memory.py`.
+pub fn MemoryStore.encode_long_term(store: MemoryStore) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{")
+    let first: bool = true
+    let keys: [str] = store.long_term.keys_view()
+    for i in 0..keys.len() {
+        if !first { out.push_str(",") }
+        first = false
+        let k: str = keys[i]
+        json_escape_into(mut out, k)
+        out.push_str(":{\"timestamp\":")
+        match store.long_term.get_view(k) {
+            .Some(entry) => {
+                json_escape_into(mut out, entry.timestamp)
+                out.push_str(",\"value\":")
+                out.push_str(entry.value_json)
+            },
+            .None => {
+                out.push_str("\"\",\"value\":null")
+            },
+        }
+        out.push_str("}")
+    }
+    out.push_str("}")
+    out.to_str() ?? "{}"
+}
+
+priv fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent: str = try {
+        std.path.parent(path)?
+    } catch {
+        NotFound {} => return,
+    }
+    if !parent.is_empty() && parent != "." {
+        let _ = try std.sys.Fs.make_dir_all(parent)
+    }
+}
+
+/// Atomically persists both memory files to disk.
+pub fn MemoryStore.save(store: MemoryStore) needs { std.sys.Fs } {
+    ensure_parent(store.short_term_path)
+    ensure_parent(store.long_term_path)
+    let st_raw: str = store.encode_short_term()
+    let lt_raw: str = store.encode_long_term()
+    let st_pretty: str = std.json.format_pretty(st_raw) ?? st_raw
+    let lt_pretty: str = std.json.format_pretty(lt_raw) ?? lt_raw
+    let _ = try std.sys.Fs.write_atomic(store.short_term_path, st_pretty)
+    let _ = try std.sys.Fs.write_atomic(store.long_term_path, lt_pretty)
+}
+
+/// Appends a conversation turn and trims the session history to `max_short_term_per_session`.
+pub fn MemoryStore.add_short_term(
+    mut store: MemoryStore,
+    session_id: str,
+    user: str,
+    assistant: str,
+) needs { std.sys.Clock } {
+    let entry: ShortTermEntry = ShortTermEntry {
+        timestamp: now_iso_utc(),
+        user: user.clone(),
+        assistant: assistant.clone(),
+    }
+    let existing: Vec<ShortTermEntry> = match store.short_term.remove(session_id) {
+        .Some(v) => v,
+        .None => [],
+    }
+    existing.push(move entry)
+    if existing.len() > store.max_short_term_per_session && store.max_short_term_per_session > 0 {
+        let keep_from: u64 = existing.len() - store.max_short_term_per_session
+        let trimmed: Vec<ShortTermEntry> = existing.slice(keep_from, existing.len())
+        store.short_term.insert(session_id.clone(), move trimmed)
+    } else {
+        store.short_term.insert(session_id.clone(), move existing)
+    }
+}
+
+/// Returns up to `limit` most recent conversation turns for `session_id`.
+pub fn MemoryStore.get_short_term(
+    store: MemoryStore,
+    session_id: str,
+    limit: u64,
+) -> Vec<ShortTermEntry> {
+    let out: Vec<ShortTermEntry> = []
+    if limit == 0 { return out }
+    let .Some(entries) = store.short_term.get_view(session_id) else { return out }
+    let total: u64 = entries.len()
+    let start: u64 = if total > limit { total - limit } else { 0 }
+    for i in start..total {
+        out.push(entries[i].clone())
+    }
+    out
+}
+
+/// Stores a long-term key/value pair (`value_json` must be valid JSON text), evicting oldest entries.
+pub fn MemoryStore.add_long_term(
+    mut store: MemoryStore,
+    key: str,
+    value_json: str,
+) needs { std.sys.Clock } {
+    let entry: LongTermEntry = LongTermEntry {
+        timestamp: now_iso_utc(),
+        value_json: value_json.clone(),
+    }
+    store.long_term.insert(key.clone(), move entry)
+    while store.max_long_term_entries > 0 && store.long_term.len() > store.max_long_term_entries {
+        let keys: [str] = store.long_term.keys_view()
+        if keys.len() == 0 { break }
+        let oldest_key: str = keys[0].clone()
+        let oldest_ts: str = match store.long_term.get_view(oldest_key) {
+            .Some(e) => e.timestamp.clone(),
+            .None => "",
+        }
+        for i in 1..keys.len() {
+            let cand_key: str = keys[i]
+            match store.long_term.get_view(cand_key) {
+                .Some(e) => {
+                    if e.timestamp < oldest_ts {
+                        oldest_ts = e.timestamp.clone()
+                        oldest_key = cand_key.clone()
+                    }
+                },
+                .None => (),
+            }
+        }
+        let _ = store.long_term.remove(oldest_key)
+    }
+}
+
+/// Looks up a long-term value JSON string by exact key.
+pub fn MemoryStore.get_long_term(store: MemoryStore, key: str) -> Option<str> {
+    match store.long_term.get_view(key) {
+        .Some(e) => .Some(e.value_json.clone()),
+        .None => .None,
+    }
+}
+
+/// Removes a long-term memory entry by exact key; returns `true` if deleted.
+pub fn MemoryStore.remove_long_term(mut store: MemoryStore, key: str) -> bool {
+    store.long_term.remove(key).is_some()
+}
+
+/// Returns all stored long-term memory entries.
+pub fn MemoryStore.list_long_term(store: MemoryStore) -> Vec<LongTermMatch> {
+    let out: Vec<LongTermMatch> = []
+    let keys: [str] = store.long_term.keys_view()
+    for i in 0..keys.len() {
+        let k: str = keys[i]
+        if store.long_term.get_view(k) is .Some(entry) {
+            out.push(LongTermMatch {
+                key: k.clone(),
+                timestamp: entry.timestamp.clone(),
+                value_json: entry.value_json.clone(),
+            })
+        }
+    }
+    out
+}
+
+/// Case-insensitive substring search across long-term keys and JSON values.
+pub fn MemoryStore.search_long_term(store: MemoryStore, query: str) -> Vec<LongTermMatch> {
+    let results: Vec<LongTermMatch> = []
+    let q_lower: str = std.text.ascii_lower_str(query)
+    let keys: [str] = store.long_term.keys_view()
+    for i in 0..keys.len() {
+        let k: str = keys[i]
+        match store.long_term.get_view(k) {
+            .Some(entry) => {
+                let k_low: str = std.text.ascii_lower_str(k)
+                let v_low: str = std.text.ascii_lower_str(entry.value_json)
+                if k_low.contains(q_lower) || v_low.contains(q_lower) {
+                    results.push(LongTermMatch {
+                        key: k.clone(),
+                        timestamp: entry.timestamp.clone(),
+                        value_json: entry.value_json.clone(),
+                    })
+                }
+            },
+            .None => (),
+        }
+    }
+    results
+}

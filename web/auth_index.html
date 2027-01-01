@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Jarvis AI</title>
-    
+    <title>Jarvis Ultimate AI — Neural HUD</title>
+
     <!-- Fonts & Icons -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
+
     <!-- Markdown & Highlighting -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/atom-one-dark.min.css">
@@ -17,45 +17,119 @@
     <style>
         :root {
             --bg-gradient: radial-gradient(circle at 50% -20%, #1e3a8a, #020617);
-            --glass-bg: rgba(15, 23, 42, 0.6);
-            --glass-border: rgba(255, 255, 255, 0.1);
+            --bg-solid: #020617;
+            --glass-bg: rgba(15, 23, 42, 0.72);
+            --glass-border: rgba(255, 255, 255, 0.10);
             --primary: #38bdf8;
             --primary-hover: #0ea5e9;
+            --accent-2: #818cf8;
+            --primary-glow: rgba(56, 189, 248, 0.28);
             --text-main: #f8fafc;
             --text-muted: #94a3b8;
             --user-bubble: #2563eb;
-            --bot-bubble: rgba(30, 41, 59, 0.8);
+            --bot-bubble: rgba(30, 41, 59, 0.85);
+            --danger: #ef4444;
+            --success: #10b981;
+            --warn: #f59e0b;
         }
 
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
+        [data-theme="crimson"] {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #7f1d1d, #0a0305);
+            --bg-solid: #0a0305;
+            --glass-bg: rgba(24, 9, 12, 0.76);
+            --primary: #ef4444;
+            --primary-hover: #dc2626;
+            --accent-2: #f97316;
+            --primary-glow: rgba(239, 68, 68, 0.30);
+            --user-bubble: #b91c1c;
+            --bot-bubble: rgba(39, 16, 21, 0.86);
         }
+
+        [data-theme="matrix"] {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #064e3b, #020a06);
+            --bg-solid: #020a06;
+            --glass-bg: rgba(6, 20, 14, 0.78);
+            --primary: #22c55e;
+            --primary-hover: #16a34a;
+            --accent-2: #10b981;
+            --primary-glow: rgba(34, 197, 94, 0.28);
+            --user-bubble: #15803d;
+            --bot-bubble: rgba(12, 33, 22, 0.86);
+        }
+
+        [data-theme="violet"] {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #4c1d95, #07030f);
+            --bg-solid: #07030f;
+            --glass-bg: rgba(20, 10, 36, 0.76);
+            --primary: #a855f7;
+            --primary-hover: #9333ea;
+            --accent-2: #ec4899;
+            --primary-glow: rgba(168, 85, 247, 0.30);
+            --user-bubble: #7e22ce;
+            --bot-bubble: rgba(33, 18, 54, 0.86);
+        }
+
+        [data-theme="amber"] {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #78350f, #0b0702);
+            --bg-solid: #0b0702;
+            --glass-bg: rgba(26, 18, 6, 0.78);
+            --primary: #f59e0b;
+            --primary-hover: #d97706;
+            --accent-2: #fb923c;
+            --primary-glow: rgba(245, 158, 11, 0.28);
+            --user-bubble: #b45309;
+            --bot-bubble: rgba(41, 28, 10, 0.86);
+        }
+
+        [data-theme="ice"] {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #0e7490, #030b10);
+            --bg-solid: #030b10;
+            --glass-bg: rgba(8, 26, 36, 0.75);
+            --primary: #67e8f9;
+            --primary-hover: #22d3ee;
+            --accent-2: #38bdf8;
+            --primary-glow: rgba(103, 232, 249, 0.28);
+            --user-bubble: #0284c7;
+            --bot-bubble: rgba(14, 38, 52, 0.86);
+        }
+
+        [data-theme="gold"] {
+            --bg-gradient: radial-gradient(circle at 50% -20%, #713f12, #090803);
+            --bg-solid: #090803;
+            --glass-bg: rgba(24, 20, 8, 0.78);
+            --primary: #eab308;
+            --primary-hover: #ca8a04;
+            --accent-2: #f97316;
+            --primary-glow: rgba(234, 179, 8, 0.28);
+            --user-bubble: #a16207;
+            --bot-bubble: rgba(38, 32, 12, 0.86);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
 
         body {
             font-family: 'Inter', sans-serif;
             background: var(--bg-gradient);
-            background-color: #020617; /* Fallback */
+            background-color: var(--bg-solid);
             color: var(--text-main);
             height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
             overflow: hidden;
+            transition: background 0.4s ease;
         }
 
         /* Auth Modal */
         #settings-modal {
             position: fixed;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.8);
+            inset: 0;
+            background: rgba(0, 0, 0, 0.82);
             backdrop-filter: blur(8px);
             display: flex;
             align-items: center;
             justify-content: center;
-            z-index: 100;
-            transition: opacity 0.3s ease;
+            z-index: 120;
         }
 
         .modal-content {
@@ -64,20 +138,20 @@
             padding: 2rem;
             border-radius: 16px;
             width: 90%;
-            max-width: 400px;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            max-width: 420px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.55);
             text-align: center;
         }
 
         .modal-content h2 {
-            margin-bottom: 0.5rem;
-            font-weight: 500;
+            margin-bottom: 0.75rem;
+            font-weight: 600;
             color: var(--primary);
         }
 
         .auth-tabs {
             display: flex;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.25rem;
             border-bottom: 1px solid var(--glass-border);
         }
 
@@ -96,68 +170,49 @@
             border-bottom-color: var(--primary);
         }
 
-        .auth-section {
-            display: none;
-            flex-direction: column;
-            gap: 12px;
-        }
-
-        .auth-section.active {
-            display: flex;
-        }
+        .auth-section { display: none; flex-direction: column; gap: 12px; }
+        .auth-section.active { display: flex; }
 
         .auth-input {
             width: 100%;
-            padding: 12px 16px;
+            padding: 11px 14px;
             border-radius: 8px;
             border: 1px solid var(--glass-border);
-            background: rgba(0,0,0,0.3);
+            background: rgba(0, 0, 0, 0.35);
             color: white;
-            font-family: monospace;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.9rem;
             outline: none;
             transition: border-color 0.2s;
         }
 
-        .auth-input:focus {
-            border-color: var(--primary);
-        }
+        .auth-input:focus { border-color: var(--primary); }
 
         .auth-btn {
             background: var(--primary);
-            color: #0f172a;
+            color: #020617;
             border: none;
-            padding: 10px 24px;
+            padding: 10px 20px;
             border-radius: 8px;
             font-weight: 600;
             cursor: pointer;
             transition: background 0.2s, transform 0.1s;
-            margin-top: 8px;
         }
 
-        .auth-btn:hover {
-            background: var(--primary-hover);
-            transform: translateY(-1px);
-        }
-
-        .auth-btn.secondary {
-            background: rgba(255,255,255,0.1);
-            color: var(--text-main);
-        }
-
-        .auth-btn.secondary:hover {
-            background: rgba(255,255,255,0.2);
-        }
+        .auth-btn:hover { background: var(--primary-hover); transform: translateY(-1px); }
+        .auth-btn.secondary { background: rgba(255, 255, 255, 0.1); color: var(--text-main); }
+        .auth-btn.secondary:hover { background: rgba(255, 255, 255, 0.18); }
 
         /* App Container */
         .app-container {
             width: 100%;
-            max-width: 1000px;
-            height: 90vh;
+            max-width: 1120px;
+            height: 92vh;
             background: var(--glass-bg);
             border: 1px solid var(--glass-border);
             border-radius: 20px;
-            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
-            backdrop-filter: blur(12px);
+            box-shadow: 0 25px 60px -12px rgba(0, 0, 0, 0.6), 0 0 40px var(--primary-glow);
+            backdrop-filter: blur(14px);
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -165,39 +220,127 @@
         }
 
         header {
-            padding: 16px 24px;
+            padding: 12px 20px;
             border-bottom: 1px solid var(--glass-border);
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
         }
 
-        .brand {
+        .brand-group {
             display: flex;
             align-items: center;
             gap: 12px;
-            font-weight: 600;
-            font-size: 1.2rem;
-            letter-spacing: 1px;
         }
 
-        .brand i {
+        #neural-orb {
+            width: 52px;
+            height: 52px;
+            display: block;
+            flex-shrink: 0;
+        }
+
+        .brand-meta { display: flex; flex-direction: column; gap: 2px; }
+
+        .brand-title {
+            font-weight: 700;
+            font-size: 1.08rem;
+            letter-spacing: 1.2px;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .brand-sub {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.72rem;
+            font-family: 'JetBrains Mono', monospace;
+            color: var(--text-muted);
+        }
+
+        .state-pill {
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.68rem;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            border: 1px solid var(--primary);
             color: var(--primary);
-            font-size: 1.5rem;
+            background: rgba(0, 0, 0, 0.35);
+            text-transform: uppercase;
+        }
+
+        .state-pill.error { border-color: var(--danger); color: var(--danger); }
+        .state-pill.approval { border-color: var(--warn); color: var(--warn); }
+        .state-pill.tool { border-color: var(--accent-2); color: var(--accent-2); }
+
+        .provider-badge {
+            padding: 2px 7px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--glass-border);
         }
 
         .header-actions {
             display: flex;
             align-items: center;
-            gap: 16px;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .theme-swatches {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 8px;
+            border-radius: 999px;
+            background: rgba(0, 0, 0, 0.28);
+            border: 1px solid var(--glass-border);
+        }
+
+        .swatch {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            cursor: pointer;
+            transition: transform 0.15s, border-color 0.15s;
+        }
+
+        .swatch:hover { transform: scale(1.2); }
+        .swatch.active { border-color: #fff; transform: scale(1.15); }
+
+        .icon-pill-btn {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--glass-border);
+            color: var(--text-main);
+            padding: 6px 11px;
+            border-radius: 10px;
+            font-size: 0.78rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s;
+        }
+
+        .icon-pill-btn:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+            background: rgba(255, 255, 255, 0.10);
         }
 
         .user-badge {
-            font-size: 0.9rem;
+            font-size: 0.78rem;
             color: var(--text-muted);
-            background: rgba(0,0,0,0.3);
-            padding: 4px 12px;
-            border-radius: 12px;
+            background: rgba(0, 0, 0, 0.32);
+            padding: 5px 10px;
+            border-radius: 10px;
             border: 1px solid var(--glass-border);
         }
 
@@ -206,51 +349,39 @@
             border: none;
             color: var(--text-muted);
             cursor: pointer;
-            font-size: 1.2rem;
+            font-size: 1.1rem;
             transition: color 0.2s;
+            padding: 4px;
         }
 
-        .settings-btn:hover {
-            color: var(--primary);
-        }
+        .settings-btn:hover { color: var(--primary); }
 
         /* Chat Area */
         .chat-container {
             flex-grow: 1;
-            padding: 24px;
+            padding: 20px 24px;
             overflow-y: auto;
             display: flex;
             flex-direction: column;
-            gap: 20px;
+            gap: 16px;
             scroll-behavior: smooth;
         }
 
-        /* Scrollbar styling */
-        .chat-container::-webkit-scrollbar {
-            width: 8px;
-        }
-        .chat-container::-webkit-scrollbar-track {
-            background: transparent;
-        }
-        .chat-container::-webkit-scrollbar-thumb {
-            background: rgba(255,255,255,0.1);
-            border-radius: 4px;
-        }
-        .chat-container::-webkit-scrollbar-thumb:hover {
-            background: rgba(255,255,255,0.2);
-        }
+        .chat-container::-webkit-scrollbar { width: 8px; }
+        .chat-container::-webkit-scrollbar-track { background: transparent; }
+        .chat-container::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 4px; }
 
         .message {
-            max-width: 80%;
-            padding: 14px 18px;
+            max-width: 82%;
+            padding: 13px 17px;
             border-radius: 16px;
             line-height: 1.5;
-            animation: slideUp 0.3s ease forwards;
+            animation: slideUp 0.25s ease forwards;
             position: relative;
         }
 
         @keyframes slideUp {
-            from { opacity: 0; transform: translateY(10px); }
+            from { opacity: 0; transform: translateY(8px); }
             to { opacity: 1; transform: translateY(0); }
         }
 
@@ -267,30 +398,69 @@
             border-bottom-left-radius: 4px;
         }
 
+        .message.approval {
+            align-self: flex-start;
+            background: rgba(120, 53, 15, 0.35);
+            border: 1px solid var(--warn);
+            border-bottom-left-radius: 4px;
+        }
+
         .tool-badge {
-            font-size: 0.75rem;
+            font-size: 0.7rem;
             color: var(--primary);
             margin-bottom: 6px;
-            display: flex;
+            display: inline-flex;
             align-items: center;
             gap: 6px;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
+            letter-spacing: 0.6px;
             font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 6px;
+            background: rgba(0, 0, 0, 0.32);
+            border: 1px solid var(--glass-border);
+        }
+
+        .approval-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .btn-approve, .btn-deny {
+            border: none;
+            border-radius: 8px;
+            padding: 7px 14px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.2s, transform 0.1s;
+        }
+
+        .btn-approve { background: var(--success); color: #022c22; }
+        .btn-deny { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid var(--danger); }
+        .btn-approve:hover, .btn-deny:hover { transform: translateY(-1px); }
+        .btn-approve:disabled, .btn-deny:disabled { opacity: 0.45; cursor: default; transform: none; }
+
+        .approval-resolved {
+            margin-top: 8px;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            font-family: 'JetBrains Mono', monospace;
         }
 
         /* Markdown Styles */
-        .message.bot p { margin-bottom: 0.8rem; }
+        .message.bot p { margin-bottom: 0.75rem; }
         .message.bot p:last-child { margin-bottom: 0; }
         .message.bot a { color: var(--primary); text-decoration: none; }
         .message.bot a:hover { text-decoration: underline; }
-        .message.bot ul, .message.bot ol { margin-left: 20px; margin-bottom: 0.8rem; }
+        .message.bot ul, .message.bot ol { margin-left: 20px; margin-bottom: 0.75rem; }
         .message.bot code {
             font-family: 'JetBrains Mono', monospace;
-            background: rgba(0,0,0,0.3);
+            background: rgba(0, 0, 0, 0.32);
             padding: 2px 6px;
             border-radius: 4px;
-            font-size: 0.9em;
+            font-size: 0.88em;
         }
         .message.bot pre {
             background: #0d1117;
@@ -298,19 +468,15 @@
             border-radius: 8px;
             overflow-x: auto;
             margin: 10px 0;
-            border: 1px solid rgba(255,255,255,0.05);
+            border: 1px solid rgba(255, 255, 255, 0.06);
         }
-        .message.bot pre code {
-            background: transparent;
-            padding: 0;
-        }
+        .message.bot pre code { background: transparent; padding: 0; }
 
         .typing-indicator {
             align-self: flex-start;
             display: none;
-            gap: 4px;
-            padding: 14px 18px;
-            background: transparent;
+            gap: 5px;
+            padding: 10px 16px;
         }
         .typing-indicator span {
             width: 8px;
@@ -321,24 +487,54 @@
         }
         .typing-indicator span:nth-child(1) { animation-delay: -0.32s; }
         .typing-indicator span:nth-child(2) { animation-delay: -0.16s; }
-        
         @keyframes bounce {
             0%, 80%, 100% { transform: scale(0); }
             40% { transform: scale(1); }
         }
 
-        /* Input Area */
+        /* Quick Pills & Composer */
         .input-area {
-            padding: 20px 24px;
+            padding: 12px 20px 16px;
             border-top: 1px solid var(--glass-border);
-            background: rgba(15, 23, 42, 0.4);
+            background: rgba(2, 6, 23, 0.42);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .quick-pills {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            padding-bottom: 2px;
+        }
+
+        .quick-pill {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--glass-border);
+            color: var(--text-muted);
+            border-radius: 999px;
+            padding: 5px 12px;
+            font-size: 0.76rem;
+            cursor: pointer;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s;
+        }
+
+        .quick-pill:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+            background: rgba(255, 255, 255, 0.09);
         }
 
         .input-wrapper {
             display: flex;
-            gap: 12px;
+            gap: 10px;
             align-items: center;
-            background: rgba(0,0,0,0.3);
+            background: rgba(0, 0, 0, 0.34);
             border: 1px solid var(--glass-border);
             border-radius: 30px;
             padding: 6px 6px 6px 20px;
@@ -347,7 +543,7 @@
 
         .input-wrapper:focus-within {
             border-color: var(--primary);
-            box-shadow: 0 0 15px rgba(56, 189, 248, 0.2);
+            box-shadow: 0 0 18px var(--primary-glow);
         }
 
         #chat-input {
@@ -356,17 +552,15 @@
             border: none;
             color: white;
             font-family: 'Inter', sans-serif;
-            font-size: 1rem;
+            font-size: 0.96rem;
             outline: none;
         }
-        
-        #chat-input::placeholder {
-            color: var(--text-muted);
-        }
+
+        #chat-input::placeholder { color: var(--text-muted); }
 
         .action-btn {
-            width: 40px;
-            height: 40px;
+            width: 38px;
+            height: 38px;
             border-radius: 50%;
             border: none;
             display: flex;
@@ -377,49 +571,143 @@
             flex-shrink: 0;
         }
 
-        .btn-mic {
-            background: transparent;
+        .btn-mic { background: transparent; color: var(--text-muted); }
+        .btn-mic:hover { color: var(--text-main); background: rgba(255, 255, 255, 0.08); }
+        .btn-send { background: var(--primary); color: #020617; }
+        .btn-send:hover { background: var(--primary-hover); transform: scale(1.05); }
+
+        /* Slide-over Drawer (Memory / Actions) */
+        .drawer-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(4px);
+            display: none;
+            justify-content: flex-end;
+            z-index: 100;
+        }
+
+        .drawer-backdrop.open { display: flex; }
+
+        .drawer {
+            width: 92%;
+            max-width: 440px;
+            height: 100%;
+            background: var(--glass-bg);
+            border-left: 1px solid var(--glass-border);
+            display: flex;
+            flex-direction: column;
+            box-shadow: -20px 0 50px rgba(0, 0, 0, 0.55);
+        }
+
+        .drawer-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--glass-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .drawer-header h3 {
+            font-size: 1rem;
+            color: var(--primary);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .drawer-body {
+            flex-grow: 1;
+            overflow-y: auto;
+            padding: 16px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .drawer-form {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 12px;
+            border-radius: 12px;
+            border: 1px solid var(--glass-border);
+            background: rgba(0, 0, 0, 0.25);
+        }
+
+        .item-card {
+            padding: 11px 13px;
+            border-radius: 10px;
+            border: 1px solid var(--glass-border);
+            background: rgba(0, 0, 0, 0.28);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 0.85rem;
+        }
+
+        .item-card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .item-key {
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 600;
+            color: var(--primary);
+        }
+
+        .item-meta {
+            font-size: 0.72rem;
             color: var(--text-muted);
-        }
-        
-        .btn-mic:hover {
-            color: var(--text-main);
-            background: rgba(255,255,255,0.05);
+            font-family: 'JetBrains Mono', monospace;
         }
 
-        .btn-send {
-            background: var(--primary);
-            color: #0f172a;
+        .risk-tag {
+            padding: 2px 6px;
+            border-radius: 5px;
+            font-size: 0.68rem;
+            font-family: 'JetBrains Mono', monospace;
+            border: 1px solid var(--glass-border);
         }
+        .risk-tag.approval_required { border-color: var(--warn); color: var(--warn); }
+        .risk-tag.safe { border-color: var(--success); color: var(--success); }
 
-        .btn-send:hover {
-            background: var(--primary-hover);
-            transform: scale(1.05);
+        .btn-delete-sm {
+            background: rgba(239, 68, 68, 0.16);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.4);
+            border-radius: 6px;
+            padding: 3px 8px;
+            font-size: 0.72rem;
+            cursor: pointer;
         }
 
         /* Toast */
         #toast {
-            position: absolute;
-            top: 20px; left: 50%;
+            position: fixed;
+            top: 18px;
+            left: 50%;
             transform: translateX(-50%) translateY(-20px);
-            background: #ef4444;
+            background: var(--danger);
             color: white;
-            padding: 10px 20px;
+            padding: 9px 18px;
             border-radius: 8px;
             font-weight: 500;
+            font-size: 0.88rem;
             opacity: 0;
             pointer-events: none;
-            transition: all 0.3s;
-            z-index: 50;
+            transition: all 0.25s;
+            z-index: 150;
         }
-        #toast.show {
-            opacity: 1;
-            transform: translateX(-50%) translateY(0);
-        }
-        #toast.success { background: #10b981; }
+        #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+        #toast.success { background: var(--success); color: #022c22; }
 
         @media (max-width: 768px) {
             .app-container { height: 100vh; border-radius: 0; }
+            .theme-swatches { display: none; }
         }
     </style>
 </head>
@@ -429,30 +717,35 @@
     <div id="settings-modal">
         <div class="modal-content">
             <h2><i class="fa-solid fa-fingerprint"></i> Authentication</h2>
-            
             <div class="auth-tabs">
                 <div class="auth-tab active" onclick="switchTab('user')">User Login</div>
                 <div class="auth-tab" onclick="switchTab('admin')">Admin</div>
             </div>
-
-            <!-- User Login/Register -->
             <div id="tab-user" class="auth-section active">
                 <input type="text" id="auth-user" class="auth-input" placeholder="Username" autocomplete="off">
                 <input type="password" id="auth-pass" class="auth-input" placeholder="Password" autocomplete="off">
                 <button class="auth-btn" onclick="login()">Login</button>
                 <button class="auth-btn secondary" onclick="register()">Register New Account</button>
             </div>
-
-            <!-- Admin Bypass -->
             <div id="tab-admin" class="auth-section">
-                <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem;">
+                <p style="color: var(--text-muted); font-size: 0.84rem; margin-bottom: 0.5rem;">
                     Bypass registration using the master Jarvis API Key.
                 </p>
                 <input type="password" id="api-key-input" class="auth-input" placeholder="Secret Key..." autocomplete="off">
                 <button class="auth-btn" onclick="saveApiKey()">Authenticate as Admin</button>
             </div>
-            
-            <button class="auth-btn secondary" style="margin-top: 20px; width: 100%; display: none;" id="logout-btn" onclick="logout()">Logout / Clear Credentials</button>
+            <button class="auth-btn secondary" style="margin-top: 16px; width: 100%; display: none;" id="logout-btn" onclick="logout()">Logout / Clear Credentials</button>
+        </div>
+    </div>
+
+    <!-- Drawer: Memory / Actions -->
+    <div id="drawer-backdrop" class="drawer-backdrop" onclick="if(event.target === this) closeDrawer()">
+        <div class="drawer">
+            <div class="drawer-header">
+                <h3 id="drawer-title"><i class="fa-solid fa-brain"></i> Memory</h3>
+                <button class="settings-btn" onclick="closeDrawer()" title="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="drawer-body" id="drawer-body"></div>
         </div>
     </div>
 
@@ -461,11 +754,29 @@
     <!-- Main App -->
     <div class="app-container">
         <header>
-            <div class="brand">
-                <i class="fa-solid fa-microchip"></i>
-                JARVIS OS
+            <div class="brand-group">
+                <canvas id="neural-orb" width="104" height="104"></canvas>
+                <div class="brand-meta">
+                    <div class="brand-title">JARVIS OS <span class="state-pill" id="state-pill">IDLE</span></div>
+                    <div class="brand-sub">
+                        <span class="provider-badge" id="provider-badge">provider: ...</span>
+                        <span id="health-uptime">blood-native</span>
+                    </div>
+                </div>
             </div>
+
             <div class="header-actions">
+                <div class="theme-swatches" title="HUD Color Theme">
+                    <button class="swatch" data-t="cyan" style="background:#38bdf8" title="Jarvis Cyan" onclick="setTheme('cyan')"></button>
+                    <button class="swatch" data-t="crimson" style="background:#ef4444" title="Ultron Crimson" onclick="setTheme('crimson')"></button>
+                    <button class="swatch" data-t="matrix" style="background:#22c55e" title="Matrix Green" onclick="setTheme('matrix')"></button>
+                    <button class="swatch" data-t="violet" style="background:#a855f7" title="Neural Violet" onclick="setTheme('violet')"></button>
+                    <button class="swatch" data-t="amber" style="background:#f59e0b" title="Solar Amber" onclick="setTheme('amber')"></button>
+                    <button class="swatch" data-t="ice" style="background:#67e8f9" title="Arctic Ice" onclick="setTheme('ice')"></button>
+                    <button class="swatch" data-t="gold" style="background:#eab308" title="Mark L Gold" onclick="setTheme('gold')"></button>
+                </div>
+                <button class="icon-pill-btn" onclick="openMemoryDrawer()" title="Persistent Memory"><i class="fa-solid fa-brain"></i> Memory</button>
+                <button class="icon-pill-btn" onclick="openActionsDrawer()" title="Action Audit Log"><i class="fa-solid fa-shield-halved"></i> Actions</button>
                 <span class="user-badge" id="user-display">Not Logged In</span>
                 <button class="settings-btn" onclick="showAuthModal()" title="Authentication & Settings">
                     <i class="fa-solid fa-gear"></i>
@@ -475,7 +786,8 @@
 
         <div class="chat-container" id="chat-container">
             <div class="message bot">
-                <p>System initialized. Welcome to the secure terminal. How can I assist you?</p>
+                <div class="tool-badge"><i class="fa-solid fa-bolt"></i> Neural Core Ready</div>
+                <p>System initialized with instant commands, secret redaction, approval gating, action audit logging, and multi-provider fallback. How can I assist you?</p>
             </div>
             <div class="typing-indicator" id="typing">
                 <span></span><span></span><span></span>
@@ -483,9 +795,25 @@
         </div>
 
         <div class="input-area">
+            <div class="quick-pills" id="mode-pills">
+                <button class="quick-pill" data-mode="buddy" onclick="setMode('buddy')"><i class="fa-solid fa-comments"></i> Buddy</button>
+                <button class="quick-pill" data-mode="coding" onclick="setMode('coding')"><i class="fa-solid fa-code"></i> Coding</button>
+                <button class="quick-pill" data-mode="video" onclick="setMode('video')"><i class="fa-solid fa-film"></i> Video Edit</button>
+                <button class="quick-pill" data-mode="social" onclick="setMode('social')"><i class="fa-solid fa-bullhorn"></i> Social Mgr</button>
+                <button class="quick-pill" id="voice-loop-btn" onclick="toggleVoiceLoop()"><i class="fa-solid fa-wave-square"></i> Auto Voice: OFF</button>
+            </div>
+            <div class="quick-pills">
+                <button class="quick-pill" onclick="quickPrompt('morning brief')"><i class="fa-solid fa-sun"></i> Brief</button>
+                <button class="quick-pill" onclick="quickPrompt('system status')"><i class="fa-solid fa-gauge-high"></i> Status</button>
+                <button class="quick-pill" onclick="quickPrompt('git status')"><i class="fa-brands fa-git-alt"></i> Git</button>
+                <button class="quick-pill" onclick="quickPrompt('list files')"><i class="fa-solid fa-folder-open"></i> Files</button>
+                <button class="quick-pill" onclick="quickPrompt('social drafts')"><i class="fa-solid fa-note-sticky"></i> Drafts</button>
+                <button class="quick-pill" onclick="openMemoryDrawer()"><i class="fa-solid fa-database"></i> Memory</button>
+                <button class="quick-pill" onclick="openActionsDrawer()"><i class="fa-solid fa-list-check"></i> Audit Log</button>
+            </div>
             <div class="input-wrapper">
-                <input type="text" id="chat-input" placeholder="Ask Jarvis a question or issue a command..." autocomplete="off">
-                <button class="action-btn btn-mic" id="mic-btn" onclick="toggleVoice()" title="Voice Input">
+                <input type="text" id="chat-input" placeholder="Speak or type ANY command (talk, code, ffmpeg video edit, social drafts)..." autocomplete="off">
+                <button class="action-btn btn-mic" id="mic-btn" onclick="toggleVoice()" title="Talk Once (5s)">
                     <i class="fa-solid fa-microphone"></i>
                 </button>
                 <button class="action-btn btn-send" id="send-btn" onclick="sendMessage()" title="Send">
@@ -497,18 +825,37 @@
 
     <script>
         const API_URL = window.location.origin;
-        let sessionId = "web_session_" + Math.floor(Math.random() * 1000000);
-        
+        const sessionId = "web_session_" + Math.floor(Math.random() * 1000000);
+
         let authType = localStorage.getItem('jarvis_auth_type') || null;
         let authCred = localStorage.getItem('jarvis_auth_cred') || null;
         let authUser = localStorage.getItem('jarvis_auth_user') || null;
+
+        const THEMES = {
+            cyan: ['#38bdf8', '#818cf8'],
+            crimson: ['#ef4444', '#f97316'],
+            matrix: ['#22c55e', '#10b981'],
+            violet: ['#a855f7', '#ec4899'],
+            amber: ['#f59e0b', '#fb923c'],
+            ice: ['#67e8f9', '#38bdf8'],
+            gold: ['#eab308', '#f97316'],
+        };
+
+        let activeTheme = localStorage.getItem('jarvis_theme') || 'crimson';
+        let activeMode = localStorage.getItem('jarvis_mode') || 'buddy';
+        let voiceLoopOn = false;
+        let orbState = 'idle'; // idle | thinking | tool | approval | speaking | error
 
         const modal = document.getElementById('settings-modal');
         const userDisplay = document.getElementById('user-display');
         const logoutBtn = document.getElementById('logout-btn');
         const toastEl = document.getElementById('toast');
+        const statePill = document.getElementById('state-pill');
+        const inputField = document.getElementById('chat-input');
+        const drawerBackdrop = document.getElementById('drawer-backdrop');
+        const drawerTitle = document.getElementById('drawer-title');
+        const drawerBody = document.getElementById('drawer-body');
 
-        // Markdown config
         marked.setOptions({
             highlight: function(code, lang) {
                 const language = hljs.getLanguage(lang) ? lang : 'plaintext';
@@ -518,11 +865,100 @@
             gfm: true
         });
 
-        // Initialize UI state
+        function setTheme(theme) {
+            if (!THEMES[theme]) theme = 'cyan';
+            activeTheme = theme;
+            document.documentElement.setAttribute('data-theme', theme === 'cyan' ? '' : theme);
+            localStorage.setItem('jarvis_theme', theme);
+            document.querySelectorAll('.swatch').forEach(el => {
+                el.classList.toggle('active', el.dataset.t === theme);
+            });
+        }
+
+        function setMode(mode) {
+            activeMode = mode;
+            localStorage.setItem('jarvis_mode', mode);
+            document.querySelectorAll('#mode-pills [data-mode]').forEach(btn => {
+                const on = btn.dataset.mode === mode;
+                btn.style.borderColor = on ? 'var(--primary)' : '';
+                btn.style.color = on ? 'var(--primary)' : '';
+            });
+        }
+
+        function setOrbState(state, resetMs = 0) {
+            orbState = state;
+            statePill.textContent = state.toUpperCase();
+            statePill.className = 'state-pill ' + state;
+            if (resetMs > 0) {
+                setTimeout(() => {
+                    if (orbState === state) setOrbState('idle');
+                }, resetMs);
+            }
+        }
+
+        // Animated Neural Orb HUD
+        (function initOrb() {
+            const canvas = document.getElementById('neural-orb');
+            const ctx = canvas.getContext('2d');
+            let t = 0;
+            function draw() {
+                const w = canvas.width, h = canvas.height;
+                const cx = w / 2, cy = h / 2;
+                ctx.clearRect(0, 0, w, h);
+
+                const speedMap = { idle: 0.018, thinking: 0.075, tool: 0.055, approval: 0.045, speaking: 0.06, error: 0.09 };
+                t += speedMap[orbState] || 0.02;
+
+                let [c1, c2] = THEMES[activeTheme] || THEMES.cyan;
+                if (orbState === 'error') { c1 = '#ef4444'; c2 = '#f87171'; }
+                if (orbState === 'approval') { c1 = '#f59e0b'; c2 = '#fde047'; }
+
+                const pulse = 1 + Math.sin(t * 2.2) * (orbState === 'thinking' || orbState === 'speaking' ? 0.14 : 0.06);
+
+                // Outer glow
+                const halo = ctx.createRadialGradient(cx, cy, 6, cx, cy, 46 * pulse);
+                halo.addColorStop(0, c1 + '99');
+                halo.addColorStop(0.5, c2 + '33');
+                halo.addColorStop(1, 'transparent');
+                ctx.fillStyle = halo;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 46 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Rotating synaptic rings
+                for (let r = 0; r < 2; r++) {
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.rotate(t * (r === 0 ? 1.1 : -1.5) + r * 1.1);
+                    ctx.strokeStyle = r === 0 ? c1 : c2;
+                    ctx.lineWidth = r === 0 ? 2.2 : 1.6;
+                    ctx.globalAlpha = 0.85;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 31 + r * 7, 13 + r * 4, 0, 0, Math.PI * 1.55);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Neural core
+                const core = ctx.createRadialGradient(cx - 3, cy - 3, 2, cx, cy, 17 * pulse);
+                core.addColorStop(0, '#ffffff');
+                core.addColorStop(0.45, c1);
+                core.addColorStop(1, c2);
+                ctx.fillStyle = core;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 15 * pulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                requestAnimationFrame(draw);
+            }
+            draw();
+        })();
+
         function initAuth() {
             if (authType && authCred) {
                 modal.style.display = 'none';
                 userDisplay.textContent = authUser || 'Admin';
+                refreshHealth();
             } else {
                 showAuthModal();
             }
@@ -530,17 +966,12 @@
 
         function showAuthModal() {
             modal.style.display = 'flex';
-            if (authCred) {
-                logoutBtn.style.display = 'block';
-            } else {
-                logoutBtn.style.display = 'none';
-            }
+            logoutBtn.style.display = authCred ? 'block' : 'none';
         }
 
         function switchTab(tab) {
             document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
             document.querySelectorAll('.auth-section').forEach(s => s.classList.remove('active'));
-            
             if (tab === 'user') {
                 document.querySelectorAll('.auth-tab')[0].classList.add('active');
                 document.getElementById('tab-user').classList.add('active');
@@ -551,9 +982,7 @@
         }
 
         function saveAuth(type, cred, user) {
-            authType = type;
-            authCred = cred;
-            authUser = user;
+            authType = type; authCred = cred; authUser = user;
             localStorage.setItem('jarvis_auth_type', type);
             localStorage.setItem('jarvis_auth_cred', cred);
             localStorage.setItem('jarvis_auth_user', user);
@@ -570,21 +999,36 @@
             showToast("Logged out successfully", true);
         }
 
-        function showToast(msg, success=false) {
+        function showToast(msg, success = false) {
             toastEl.textContent = msg;
             toastEl.className = success ? 'show success' : 'show';
-            setTimeout(() => toastEl.className = '', 3000);
+            setTimeout(() => toastEl.className = '', 3200);
         }
 
-        // Auth Endpoints Integration
+        function getAuthHeaders() {
+            if (authType === 'apikey') return { 'X-API-Key': authCred };
+            if (authType === 'bearer') return { 'Authorization': `Bearer ${authCred}` };
+            return {};
+        }
+
+        async function refreshHealth() {
+            try {
+                const res = await fetch(`${API_URL}/health`);
+                if (!res.ok) return;
+                const d = await res.json();
+                document.getElementById('provider-badge').textContent = `provider: ${d.provider || 'none'}`;
+                document.getElementById('health-uptime').textContent = `v${d.version || '2.0'} • ${d.uptime || ''}`;
+            } catch (_) {}
+        }
+
         async function register() {
             const u = document.getElementById('auth-user').value;
             const p = document.getElementById('auth-pass').value;
             try {
                 const res = await fetch(`${API_URL}/auth/register`, {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({username: u, password: p})
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: u, password: p })
                 });
                 const data = await res.json();
                 if (res.ok) {
@@ -602,8 +1046,8 @@
             try {
                 const res = await fetch(`${API_URL}/auth/login`, {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({username: u, password: p})
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: u, password: p })
                 });
                 const data = await res.json();
                 if (res.ok) {
@@ -625,70 +1069,346 @@
             }
         }
 
-        function getAuthHeaders() {
-            if (authType === 'apikey') return { 'X-API-Key': authCred };
-            if (authType === 'bearer') return { 'Authorization': `Bearer ${authCred}` };
-            return {};
-        }
-
-        // Chat Logic
-        const inputField = document.getElementById('chat-input');
         inputField.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendMessage(); });
-
-        function addMessage(text, sender) {
-            const div = document.createElement('div');
-            div.className = `message ${sender}`;
-            if (sender === 'bot') { div.innerHTML = marked.parse(text); } 
-            else { div.textContent = text; }
-            document.getElementById('chat-container').insertBefore(div, document.getElementById('typing'));
-            scrollToBottom();
-        }
 
         function scrollToBottom() {
             const c = document.getElementById('chat-container');
             c.scrollTop = c.scrollHeight;
         }
 
-        async function sendMessage() {
-            const msg = inputField.value.trim();
+        function addMessage(text, sender, meta = {}) {
+            const div = document.createElement('div');
+            div.className = `message ${meta.type === 'approval' ? 'approval' : sender}`;
+
+            if (sender === 'bot' && meta.tool) {
+                const badge = document.createElement('div');
+                badge.className = 'tool-badge';
+                const icon = document.createElement('i');
+                icon.className = meta.type === 'approval' ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-wrench';
+                badge.appendChild(icon);
+                badge.appendChild(document.createTextNode(meta.type === 'approval' ? ` APPROVAL: ${meta.tool}` : ` TOOL: ${meta.tool}`));
+                div.appendChild(badge);
+            }
+
+            const body = document.createElement('div');
+            if (sender === 'bot') {
+                body.innerHTML = marked.parse(text || '');
+            } else {
+                body.textContent = text;
+            }
+            div.appendChild(body);
+
+            if (meta.type === 'approval' && meta.approval_id) {
+                const actions = document.createElement('div');
+                actions.className = 'approval-actions';
+
+                const yesBtn = document.createElement('button');
+                yesBtn.className = 'btn-approve';
+                yesBtn.textContent = 'Approve (Yes)';
+
+                const noBtn = document.createElement('button');
+                noBtn.className = 'btn-deny';
+                noBtn.textContent = 'Deny (No)';
+
+                const statusEl = document.createElement('div');
+                statusEl.className = 'approval-resolved';
+
+                const decide = async (approve) => {
+                    yesBtn.disabled = true;
+                    noBtn.disabled = true;
+                    setOrbState('tool');
+                    try {
+                        const r = await fetch(`${API_URL}/approvals/${encodeURIComponent(meta.approval_id)}/${approve ? 'approve' : 'deny'}`, {
+                            method: 'POST',
+                            headers: { ...getAuthHeaders() }
+                        });
+                        const out = await r.json();
+                        if (r.ok) {
+                            statusEl.textContent = approve ? `Approved: ${out.response || out.message || 'Executed'}` : `Denied: ${out.message || 'Cancelled'}`;
+                            setOrbState('idle');
+                            showToast(approve ? "Action approved" : "Action denied", true);
+                        } else {
+                            statusEl.textContent = `Error: ${out.detail || r.status}`;
+                            setOrbState('error', 2500);
+                        }
+                    } catch (_) {
+                        statusEl.textContent = 'Request failed';
+                        setOrbState('error', 2500);
+                    }
+                };
+
+                yesBtn.onclick = () => decide(true);
+                noBtn.onclick = () => decide(false);
+                actions.appendChild(yesBtn);
+                actions.appendChild(noBtn);
+                div.appendChild(actions);
+                div.appendChild(statusEl);
+            }
+
+            document.getElementById('chat-container').insertBefore(div, document.getElementById('typing'));
+            scrollToBottom();
+        }
+
+        function quickPrompt(text) {
+            if (!authCred) return showAuthModal();
+            inputField.value = text;
+            sendMessage();
+        }
+
+        async function sendMessage(opts = {}) {
+            const msg = (opts.text !== undefined ? opts.text : inputField.value).trim();
             if (!msg) return;
             if (!authCred) return showAuthModal();
 
+            const speak = Boolean(opts.speak || voiceLoopOn);
             inputField.value = '';
             addMessage(msg, 'user');
             document.getElementById('typing').style.display = 'flex';
+            setOrbState('thinking');
 
             try {
                 const res = await fetch(`${API_URL}/chat/`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-                    body: JSON.stringify({ message: msg, session_id: sessionId })
+                    body: JSON.stringify({ message: msg, session_id: sessionId, mode: activeMode, speak })
                 });
 
                 if (res.status === 401) {
                     showToast("Unauthorized. Please log in again.");
-                    logout(); showAuthModal(); return;
+                    setOrbState('error', 2500);
+                    voiceLoopOn = false;
+                    updateVoiceLoopBtn();
+                    logout();
+                    showAuthModal();
+                    return;
                 }
-                
+
                 const data = await res.json();
-                addMessage(data.response, 'bot');
+                if (data.type === 'approval') {
+                    setOrbState('approval');
+                    addMessage(data.response, 'bot', { type: 'approval', tool: data.tool, approval_id: data.approval_id });
+                } else if (data.type === 'tool') {
+                    setOrbState('tool', 1800);
+                    addMessage(data.response, 'bot', { type: 'tool', tool: data.tool });
+                } else {
+                    setOrbState('speaking', 1500);
+                    addMessage(data.response || JSON.stringify(data), 'bot');
+                }
             } catch (err) {
+                setOrbState('error', 3000);
                 showToast("Connection to Jarvis failed.");
             } finally {
                 document.getElementById('typing').style.display = 'none';
             }
         }
 
-        // Voice Logic (stubbed for API call)
-        async function toggleVoice() {
-            if (!authCred) return showAuthModal();
-            showToast("Voice requested... (Server handles audio)");
-            try {
-                fetch(`${API_URL}/voice/listen`, { headers: getAuthHeaders() });
-            } catch(e) {}
+        function updateVoiceLoopBtn() {
+            const btn = document.getElementById('voice-loop-btn');
+            if (!btn) return;
+            btn.innerHTML = voiceLoopOn
+                ? '<i class="fa-solid fa-wave-square"></i> Auto Voice: ON'
+                : '<i class="fa-solid fa-wave-square"></i> Auto Voice: OFF';
+            btn.style.borderColor = voiceLoopOn ? 'var(--success)' : '';
+            btn.style.color = voiceLoopOn ? 'var(--success)' : '';
         }
 
+        async function runVoiceTurn() {
+            setOrbState('speaking', 5200);
+            try {
+                const res = await fetch(`${API_URL}/voice/listen`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                    body: JSON.stringify({ timeout: 5 })
+                });
+                const data = await res.json();
+                if (res.ok && data.text) {
+                    const low = data.text.trim().toLowerCase();
+                    if (['stop listening', 'pause voice', 'exit voice', 'stop voice mode'].includes(low)) {
+                        voiceLoopOn = false;
+                        updateVoiceLoopBtn();
+                        setOrbState('idle');
+                        addMessage('Hands-free voice paused.', 'bot', { type: 'tool', tool: 'voice' });
+                        return;
+                    }
+                    await sendMessage({ text: data.text, speak: true });
+                } else if (!voiceLoopOn) {
+                    showToast(data.message || data.detail || "Voice input unavailable");
+                }
+            } catch (e) {
+                if (!voiceLoopOn) {
+                    setOrbState('error', 2000);
+                    showToast("Voice request failed");
+                }
+            }
+        }
+
+        async function toggleVoice() {
+            if (!authCred) return showAuthModal();
+            showToast("Listening (5s)...", true);
+            await runVoiceTurn();
+        }
+
+        async function toggleVoiceLoop() {
+            if (!authCred) return showAuthModal();
+            voiceLoopOn = !voiceLoopOn;
+            updateVoiceLoopBtn();
+            if (voiceLoopOn) {
+                showToast("Hands-free voice ON — say 'stop listening' to pause", true);
+                while (voiceLoopOn) {
+                    await runVoiceTurn();
+                    if (voiceLoopOn) await new Promise(r => setTimeout(r, 350));
+                }
+            } else {
+                setOrbState('idle');
+            }
+        }
+
+        function closeDrawer() {
+            drawerBackdrop.classList.remove('open');
+        }
+
+        async function openMemoryDrawer() {
+            if (!authCred) return showAuthModal();
+            drawerTitle.innerHTML = '<i class="fa-solid fa-brain"></i> Persistent Memory';
+            drawerBody.innerHTML = '';
+
+            const form = document.createElement('div');
+            form.className = 'drawer-form';
+            const kIn = document.createElement('input');
+            kIn.className = 'auth-input';
+            kIn.placeholder = 'Key (e.g. city)';
+            const vIn = document.createElement('input');
+            vIn.className = 'auth-input';
+            vIn.placeholder = 'Value (secrets blocked)';
+            const addBtn = document.createElement('button');
+            addBtn.className = 'auth-btn';
+            addBtn.textContent = 'Save Fact';
+            addBtn.onclick = async () => {
+                const key = kIn.value.trim();
+                const value = vIn.value.trim();
+                if (!key || !value) return showToast('Enter both key and value');
+                const r = await fetch(`${API_URL}/memory`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                    body: JSON.stringify({ key, value })
+                });
+                const d = await r.json();
+                if (r.ok) {
+                    showToast(d.message || 'Saved', true);
+                    openMemoryDrawer();
+                } else {
+                    showToast(d.detail || 'Refused');
+                }
+            };
+            form.appendChild(kIn);
+            form.appendChild(vIn);
+            form.appendChild(addBtn);
+            drawerBody.appendChild(form);
+
+            const listWrap = document.createElement('div');
+            listWrap.style.display = 'flex';
+            listWrap.style.flexDirection = 'column';
+            listWrap.style.gap = '10px';
+            listWrap.textContent = 'Loading memories...';
+            drawerBody.appendChild(listWrap);
+            drawerBackdrop.classList.add('open');
+
+            try {
+                const r = await fetch(`${API_URL}/memory`, { headers: { ...getAuthHeaders() } });
+                const d = await r.json();
+                listWrap.textContent = '';
+                const items = d.memories || [];
+                if (items.length === 0) {
+                    listWrap.textContent = 'No saved memories yet.';
+                    return;
+                }
+                for (const m of items) {
+                    const card = document.createElement('div');
+                    card.className = 'item-card';
+                    const top = document.createElement('div');
+                    top.className = 'item-card-top';
+                    const keyEl = document.createElement('span');
+                    keyEl.className = 'item-key';
+                    keyEl.textContent = m.key;
+                    const delBtn = document.createElement('button');
+                    delBtn.className = 'btn-delete-sm';
+                    delBtn.textContent = 'Delete';
+                    delBtn.onclick = async () => {
+                        const dr = await fetch(`${API_URL}/memory/${encodeURIComponent(m.key)}`, {
+                            method: 'DELETE',
+                            headers: { ...getAuthHeaders() }
+                        });
+                        if (dr.ok) {
+                            showToast(`Forgot '${m.key}'`, true);
+                            openMemoryDrawer();
+                        }
+                    };
+                    top.appendChild(keyEl);
+                    top.appendChild(delBtn);
+
+                    const valEl = document.createElement('div');
+                    valEl.textContent = typeof m.value === 'string' ? m.value : JSON.stringify(m.value);
+                    const metaEl = document.createElement('div');
+                    metaEl.className = 'item-meta';
+                    metaEl.textContent = m.timestamp || '';
+                    card.appendChild(top);
+                    card.appendChild(valEl);
+                    card.appendChild(metaEl);
+                    listWrap.appendChild(card);
+                }
+            } catch (_) {
+                listWrap.textContent = 'Failed to load memories.';
+            }
+        }
+
+        async function openActionsDrawer() {
+            if (!authCred) return showAuthModal();
+            drawerTitle.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Action Audit Log';
+            drawerBody.textContent = 'Loading recent actions...';
+            drawerBackdrop.classList.add('open');
+            try {
+                const r = await fetch(`${API_URL}/actions`, { headers: { ...getAuthHeaders() } });
+                const d = await r.json();
+                drawerBody.textContent = '';
+                const items = (d.actions || []).slice().reverse();
+                if (items.length === 0) {
+                    drawerBody.textContent = 'No actions recorded yet.';
+                    return;
+                }
+                for (const a of items) {
+                    const card = document.createElement('div');
+                    card.className = 'item-card';
+                    const top = document.createElement('div');
+                    top.className = 'item-card-top';
+                    const toolEl = document.createElement('span');
+                    toolEl.className = 'item-key';
+                    toolEl.textContent = a.tool;
+                    const riskEl = document.createElement('span');
+                    riskEl.className = `risk-tag ${a.risk}`;
+                    riskEl.textContent = `${a.risk} • ${a.status}`;
+                    top.appendChild(toolEl);
+                    top.appendChild(riskEl);
+
+                    const detailEl = document.createElement('div');
+                    detailEl.textContent = a.args ? `args: ${a.args}` : (a.note || '');
+                    const metaEl = document.createElement('div');
+                    metaEl.className = 'item-meta';
+                    metaEl.textContent = `${a.timestamp || ''} • ${a.user || ''} • ${a.note || ''}`;
+
+                    card.appendChild(top);
+                    if (detailEl.textContent) card.appendChild(detailEl);
+                    card.appendChild(metaEl);
+                    drawerBody.appendChild(card);
+                }
+            } catch (_) {
+                drawerBody.textContent = 'Failed to load audit log.';
+            }
+        }
+
+        setTheme(activeTheme);
+        setMode(activeMode);
         initAuth();
+        setInterval(() => { if (authCred) refreshHealth(); }, 30000);
     </script>
 </body>
 </html>

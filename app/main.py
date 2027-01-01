@@ -84,6 +84,9 @@ def ui():
     index_file = web_dir / "index.html"
     if index_file.exists():
         return FileResponse(str(index_file))
+    auth_index_file = web_dir / "auth_index.html"
+    if auth_index_file.exists():
+        return FileResponse(str(auth_index_file))
     return {"error": "UI not found"}
 
 

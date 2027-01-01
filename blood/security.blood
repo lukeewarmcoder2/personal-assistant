@@ -1,0 +1,102 @@
+namespace jarvis.security
+
+/// Authentication failure returned when neither master API key nor valid bearer token is supplied.
+@derive(std.Eq, std.Show)
+pub struct Unauthorized {
+    pub detail: str
+}
+
+/// Per-IP rate-limiter wrapper built on the `ratelimit` package (token bucket per minute).
+pub struct RateLimiter {
+    pub enabled: bool
+    pub limit_per_minute: u64
+    priv inner: Option<ratelimit.KeyedLimiter<str>>
+}
+
+pub fn RateLimiter.new(limit_per_minute: u64) -> RateLimiter {
+    if limit_per_minute == 0 {
+        return RateLimiter { enabled: false, limit_per_minute: 0, inner: .None }
+    }
+    let cfg: ratelimit.KeyedConfig = ratelimit.KeyedConfig {
+        rate: ratelimit.Rate.per_minute(limit_per_minute),
+        burst: limit_per_minute,
+        max_keys: 4096,
+    }
+    let lim: Option<ratelimit.KeyedLimiter<str>> = (try ratelimit.KeyedLimiter.new<str>(cfg)).ok()
+    RateLimiter {
+        enabled: lim.is_some(),
+        limit_per_minute,
+        inner: lim,
+    }
+}
+
+/// Returns `true` if `client_ip` is within budget at monotonic timestamp `now_ns`, `false` on 429.
+pub fn RateLimiter.check(mut rl: RateLimiter, client_ip: str, now_ns: u64) -> bool {
+    if !rl.enabled { return true }
+    let key: str = if client_ip.is_empty() { "unknown_ip" } else { client_ip }
+    let taken: Option<ratelimit.KeyedLimiter<str>> = std.mem.replace(mut rl.inner, .None)
+    let .Some(lim) = taken else { return true }
+    let allowed: bool = lim.allow(key, now_ns) ?? false
+    rl.inner = .Some(move lim)
+    allowed
+}
+
+/// Verifies either the master `X-API-Key` header, `?api_key=` query param, or `Authorization: Bearer`.
+/// If `configured_api_key` is empty, authentication is bypassed and `"admin"` is returned (matching Python).
+pub fn verify_credentials_from_parts(
+    configured_api_key: str,
+    db_path: str,
+    header_key: Option<str>,
+    query_key: Option<str>,
+    bearer_token: Option<str>,
+) -> str needs { std.sys.Fs, std.sys.Clock } fails { Unauthorized } {
+    if configured_api_key.is_empty() {
+        return "admin"
+    }
+    let expected_bytes: [u8] = configured_api_key
+    let client_key: Option<str> = match header_key {
+        .Some(k) if !k.is_empty() => .Some(k.clone()),
+        _ => match query_key {
+            .Some(q) if !q.is_empty() => .Some(q.clone()),
+            _ => .None,
+        },
+    }
+    if client_key is .Some(k) {
+        let got_bytes: [u8] = k
+        if std.crypto.ct_eq(got_bytes, expected_bytes) {
+            return "admin"
+        }
+    }
+    if bearer_token is .Some(tok) {
+        if !tok.is_empty() {
+            let user_opt: Option<str> = try {
+                jarvis.auth_db.get_session_user(db_path, tok)?
+            } catch {
+                jarvis.auth_db.AuthError { .. } => .None,
+            }
+            if user_opt is .Some(username) {
+                return username
+            }
+        }
+    }
+    fail Unauthorized {
+        detail: "Invalid credentials. Provide Master X-API-Key or User Bearer Token.",
+    }
+}
+
+/// Extracts `X-API-Key`, `api_key` query param, and `Authorization: Bearer` from an `http.Request`.
+pub fn verify_request(
+    configured_api_key: str,
+    db_path: str,
+    req: http.Request,
+) -> str needs { std.sys.Fs, std.sys.Clock } fails { Unauthorized } {
+    let header_key: Option<str> = req.header("X-API-Key")
+    let query_str: str = std.text.from_utf8(req.query().to_vec()) ?? ""
+    let query_key: Option<str> = if query_str.is_empty() {
+        .None
+    } else {
+        (try std.url.query_param(query_str, "api_key")).ok()
+    }
+    let bearer: Option<str> = req.bearer()
+    verify_credentials_from_parts(configured_api_key, db_path, header_key, query_key, bearer)?
+}

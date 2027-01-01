@@ -1,0 +1,237 @@
+namespace jarvis.config
+
+pub const VERSION: str = "2.0.0"
+pub const DEFAULT_GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+pub const DEFAULT_CLAUDE_MODEL: str = "claude-sonnet-4-20250514"
+pub const DEFAULT_LLM_PROVIDER: str = "gemini"
+pub const DEFAULT_OPENAI_API_BASE: str = "https://openrouter.ai/api/v1"
+pub const DEFAULT_OPENAI_MODEL: str = "nvidia/nemotron-3.5-lightning:free"
+pub const DEFAULT_OLLAMA_URL: str = "http://127.0.0.1:11434"
+pub const DEFAULT_OLLAMA_MODEL: str = "qwen3.5:2b"
+pub const DEFAULT_SERVER_HOST: str = "127.0.0.1"
+pub const DEFAULT_SERVER_PORT: u16 = 8000
+pub const DEFAULT_RATE_LIMIT_PER_MIN: u64 = 20
+pub const DEFAULT_LLM_MAX_RETRIES: u64 = 3
+pub const DEFAULT_LLM_CACHE_TTL_SECS: u64 = 300
+pub const DEFAULT_LLM_CACHE_MAX_SIZE: u64 = 256
+pub const DEFAULT_MAX_SHORT_TERM: u64 = 50
+pub const DEFAULT_MAX_LONG_TERM: u64 = 1000
+
+/// Runtime settings loaded from `.env` and process environment variables.
+pub struct Config {
+    pub project_root: str
+    pub data_dir: str
+    pub web_dir: str
+    pub db_path: str
+    pub short_term_path: str
+    pub long_term_path: str
+    pub notes_path: str
+    pub actions_path: str
+    pub social_drafts_path: str
+    pub gemini_api_key: str = ""
+    pub gemini_model: str = DEFAULT_GEMINI_MODEL
+    pub anthropic_api_key: str = ""
+    pub claude_model: str = DEFAULT_CLAUDE_MODEL
+    pub openai_api_key: str = ""
+    pub openai_api_base: str = DEFAULT_OPENAI_API_BASE
+    pub openai_model: str = DEFAULT_OPENAI_MODEL
+    pub ollama_url: str = DEFAULT_OLLAMA_URL
+    pub ollama_model: str = DEFAULT_OLLAMA_MODEL
+    pub creator_name: str = ""
+    pub home_city: str = ""
+    pub instant_commands: bool = true
+    pub llm_provider: str = DEFAULT_LLM_PROVIDER
+    pub llm_max_retries: u64 = DEFAULT_LLM_MAX_RETRIES
+    pub llm_cache_ttl_secs: u64 = DEFAULT_LLM_CACHE_TTL_SECS
+    pub llm_cache_max_size: u64 = DEFAULT_LLM_CACHE_MAX_SIZE
+    pub max_short_term_per_session: u64 = DEFAULT_MAX_SHORT_TERM
+    pub max_long_term_entries: u64 = DEFAULT_MAX_LONG_TERM
+    pub server_host: str = DEFAULT_SERVER_HOST
+    pub server_port: u16 = DEFAULT_SERVER_PORT
+    pub version: str = VERSION
+    pub jarvis_api_key: str = ""
+    pub allowed_origins: Vec<str> = ["*"]
+    pub rate_limit_per_minute: u64 = DEFAULT_RATE_LIMIT_PER_MIN
+    pub enable_tts: bool = false
+}
+
+priv fn snap_str(snap: config.Snapshot, key: str, fallback: str) -> str {
+    match snap.get_str(key) {
+        .Some(v) => {
+            let owned: str = v.to_owned()
+            if owned.trim().is_empty() { fallback.clone() } else { owned }
+        },
+        .None => fallback.clone(),
+    }
+}
+
+priv fn snap_u64(snap: config.Snapshot, key: str, fallback: u64) -> u64 {
+    let .Some(v) = snap.get_str(key) else { return fallback }
+    let trimmed: str = v.to_owned().trim()
+    if trimmed.is_empty() { return fallback }
+    std.num.parse_u64(trimmed) ?? fallback
+}
+
+priv fn snap_u16(snap: config.Snapshot, key: str, fallback: u16) -> u16 {
+    let parsed: u64 = snap_u64(snap, key, fallback.to_u64())
+    if parsed == 0 || parsed > 65535 { fallback } else { parsed.to_u16() }
+}
+
+/// Parses a comma-separated CORS origins list, trimming whitespace and dropping empties.
+pub fn parse_origins(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts: Vec<str> = raw.split(",")
+    for i in 0..parts.len() {
+        let item: str = parts[i].trim()
+        if !item.is_empty() {
+            out.push(move item)
+        }
+    }
+    out
+}
+
+priv fn snap_bool(snap: config.Snapshot, key: str, fallback: bool) -> bool {
+    let .Some(v) = snap.get_str(key) else { return fallback }
+    let trimmed: str = v.to_owned().trim()
+    config.parse_bool(trimmed) ?? fallback
+}
+
+/// Builds a `Config` from an already-loaded `config.Snapshot` anchored at `project_root`.
+pub fn from_snapshot(project_root: str, snap: config.Snapshot) -> Config {
+    let data_dir: str = std.path.join(project_root, "data")
+    let web_dir: str = std.path.join(project_root, "web")
+    let origins_raw: str = snap_str(snap, "ALLOWED_ORIGINS", "*")
+    Config {
+        project_root: project_root.clone(),
+        data_dir: data_dir.clone(),
+        web_dir,
+        db_path: std.path.join(data_dir, "users.db"),
+        short_term_path: std.path.join(data_dir, "short_term.json"),
+        long_term_path: std.path.join(data_dir, "long_term.json"),
+        notes_path: std.path.join(data_dir, "notes.txt"),
+        actions_path: std.path.join(data_dir, "actions.jsonl"),
+        social_drafts_path: std.path.join(data_dir, "social_drafts.json"),
+        gemini_api_key: snap_str(snap, "GEMINI_API_KEY", ""),
+        gemini_model: snap_str(snap, "GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
+        anthropic_api_key: snap_str(snap, "ANTHROPIC_API_KEY", ""),
+        claude_model: snap_str(snap, "CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL),
+        openai_api_key: snap_str(
+            snap,
+            "ULTRON_API_KEY",
+            snap_str(
+                snap,
+                "OPENAI_API_KEY",
+                snap_str(snap, "OPENROUTER_API_KEY", snap_str(snap, "NVIDIA_API_KEY", "")),
+            ),
+        ),
+        openai_api_base: snap_str(
+            snap,
+            "LLM_API_BASE",
+            snap_str(snap, "ULTRON_API_BASE", DEFAULT_OPENAI_API_BASE),
+        ),
+        openai_model: snap_str(
+            snap,
+            "LLM_MODEL",
+            snap_str(snap, "ULTRON_BRAIN_MODEL", DEFAULT_OPENAI_MODEL),
+        ),
+        ollama_url: snap_str(snap, "OLLAMA_URL", DEFAULT_OLLAMA_URL),
+        ollama_model: snap_str(
+            snap,
+            "OLLAMA_MODEL",
+            snap_str(snap, "OMNIROUTE_LOCAL_FALLBACK", DEFAULT_OLLAMA_MODEL),
+        ),
+        creator_name: snap_str(snap, "JARVIS_CREATOR", snap_str(snap, "ULTRON_CREATOR", "")),
+        home_city: snap_str(snap, "JARVIS_HOME_CITY", snap_str(snap, "ULTRON_HOME_CITY", "")),
+        instant_commands: snap_bool(snap, "JARVIS_INSTANT_COMMANDS", true),
+        llm_provider: snap_str(snap, "LLM_PROVIDER", DEFAULT_LLM_PROVIDER),
+        server_host: snap_str(snap, "SERVER_HOST", DEFAULT_SERVER_HOST),
+        server_port: snap_u16(snap, "SERVER_PORT", DEFAULT_SERVER_PORT),
+        jarvis_api_key: snap_str(snap, "JARVIS_API_KEY", ""),
+        allowed_origins: parse_origins(origins_raw),
+        rate_limit_per_minute: snap_u64(snap, "RATE_LIMIT_PER_MINUTE", DEFAULT_RATE_LIMIT_PER_MIN),
+        enable_tts: snap_bool(snap, "JARVIS_TTS", false),
+    }
+}
+
+/// Resolves the Jarvis project root (`JARVIS_PROJECT_ROOT`, or `..` if `../data` or `../.env`
+/// exists, otherwise `.`).
+pub fn resolve_project_root() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("JARVIS_PROJECT_ROOT") is .Some(root) {
+        let trimmed: str = root.trim()
+        if !trimmed.is_empty() { return trimmed }
+    }
+    let parent_env: bool = std.sys.Fs.exists("../.env") ?? false
+    let parent_web: bool = std.sys.Fs.exists("../web") ?? false
+    if parent_env || parent_web { ".." } else { "." }
+}
+
+/// Loads `.env` from `project_root` (optional) layered under process environment variables.
+pub fn load() -> Config needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
+    let root: str = resolve_project_root()
+    load_from(root)?
+}
+
+/// Loads `.env` from an explicit `project_root` (optional) layered under process env vars.
+pub fn load_from(project_root: str) -> Config needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
+    let env_path: str = std.path.join(project_root, ".env")
+    let keys: [str; 24] = [
+        "GEMINI_API_KEY",
+        "GEMINI_MODEL",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_MODEL",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "NVIDIA_API_KEY",
+        "ULTRON_API_KEY",
+        "LLM_API_BASE",
+        "ULTRON_API_BASE",
+        "LLM_MODEL",
+        "ULTRON_BRAIN_MODEL",
+        "OLLAMA_URL",
+        "OLLAMA_MODEL",
+        "OMNIROUTE_LOCAL_FALLBACK",
+        "JARVIS_CREATOR",
+        "ULTRON_CREATOR",
+        "JARVIS_HOME_CITY",
+        "ULTRON_HOME_CITY",
+        "JARVIS_INSTANT_COMMANDS",
+        "LLM_PROVIDER",
+        "SERVER_HOST",
+        "SERVER_PORT",
+        "JARVIS_API_KEY",
+    ]
+    let extra_keys: [str; 3] = ["ALLOWED_ORIGINS", "RATE_LIMIT_PER_MINUTE", "JARVIS_TTS"]
+    let snap: config.Snapshot = config.Loader.new()
+        .with_dotenv_file(env_path, true)
+        .with_env_keys(keys)
+        .with_env_keys(extra_keys)
+        .finish()?
+    from_snapshot(project_root, snap)
+}
+
+/// Redacted summary safe for logging (never prints secret API keys).
+pub fn Config.summary(cfg: Config) -> str {
+    let has_gemini: str = if cfg.gemini_api_key.is_empty() { "unset" } else { "set" }
+    let has_claude: str = if cfg.anthropic_api_key.is_empty() { "unset" } else { "set" }
+    let has_compat: str = if cfg.openai_api_key.is_empty() { "unset" } else { "set" }
+    let has_api_key: str = if cfg.jarvis_api_key.is_empty() { "open" } else { "enforced" }
+    let instant: str = if cfg.instant_commands { "on" } else { "off" }
+    "jarvis v${cfg.version} root=${cfg.project_root} host=${cfg.server_host}:${cfg.server_port} provider=${cfg.llm_provider} gemini=${has_gemini} claude=${has_claude} compat=${has_compat} ollama=${cfg.ollama_model} instant=${instant} auth=${has_api_key} rate_limit=${cfg.rate_limit_per_minute}/min"
+}
+
+/// Builds a minimal in-memory config pointing at `dir` for unit tests.
+pub fn for_dir(dir: str) -> Config {
+    let data_dir: str = std.path.join(dir, "data")
+    let web_dir: str = std.path.join(dir, "web")
+    Config {
+        project_root: dir.clone(),
+        data_dir: data_dir.clone(),
+        web_dir,
+        db_path: std.path.join(data_dir, "users.db"),
+        short_term_path: std.path.join(data_dir, "short_term.json"),
+        long_term_path: std.path.join(data_dir, "long_term.json"),
+        notes_path: std.path.join(data_dir, "notes.txt"),
+        actions_path: std.path.join(data_dir, "actions.jsonl"),
+        social_drafts_path: std.path.join(data_dir, "social_drafts.json"),
+    }
+}

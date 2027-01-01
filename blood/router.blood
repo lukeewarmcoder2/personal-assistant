@@ -1,0 +1,176 @@
+namespace jarvis.router
+
+/// Structured chat outcome matching FastAPI `ChatResponse`, extended with approval gating.
+pub struct RouteResponse {
+    pub kind: str
+    pub response: str
+    pub tool: Option<str> = .None
+    pub result_json: Option<str> = .None
+    pub approval_id: Option<str> = .None
+}
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+/// Encodes `RouteResponse` to JSON with FastAPI-compatible fields plus optional `approval_id`.
+pub fn RouteResponse.to_json(r: RouteResponse) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"type\":")
+    push_json_str(mut out, r.kind)
+    out.push_str(",\"response\":")
+    push_json_str(mut out, r.response)
+    match r.tool {
+        .Some(t) => {
+            out.push_str(",\"tool\":")
+            push_json_str(mut out, t)
+        },
+        .None => out.push_str(",\"tool\":null"),
+    }
+    match r.result_json {
+        .Some(rj) => {
+            out.push_str(",\"result\":")
+            out.push_str(rj)
+        },
+        .None => out.push_str(",\"result\":null"),
+    }
+    if r.approval_id is .Some(aid) {
+        out.push_str(",\"approval_id\":")
+        push_json_str(mut out, aid)
+    }
+    out.push_str("}")
+    out.to_str() ?? "{}"
+}
+
+/// Whether `tool` should run on the zero-LLM instant local fast path.
+priv fn is_instant_eligible(tool_name: str) -> bool {
+    match tool_name {
+        "greet" | "time" | "date" | "day" | "calculate" | "joke"
+        | "open_youtube" | "open_app" | "system_status" | "morning_brief"
+        | "list_reminders" | "clipboard_read" | "volume" | "remember"
+        | "recall" | "forget" | "lock_screen" | "screenshot"
+        | "git_status" | "list_files" | "social_list" => true,
+        _ => false,
+    }
+}
+
+priv fn run_or_gate_tool(
+    cfg: jarvis.config.Config,
+    mut memory: jarvis.memory.MemoryStore,
+    mut reminders: Vec<jarvis.tools.PendingReminder>,
+    mut approvals: jarvis.safety.ApprovalStore,
+    mut audit: jarvis.safety.ActionLog,
+    username: str,
+    tool_name: str,
+    tool_args: Option<str>,
+    source_label: str,
+) -> RouteResponse needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Process } {
+    if !jarvis.tools.is_known_tool(tool_name) {
+        audit.record(username, tool_name, tool_args, .Safe, "rejected", "unknown tool")
+        return RouteResponse {
+            kind: "chat",
+            response: "I don't have access to the $tool_name tool.",
+        }
+    }
+    let risk: jarvis.safety.RiskLevel = jarvis.safety.tool_risk(tool_name)
+    if risk is .ApprovalRequired {
+        let pending: jarvis.safety.PendingApproval = approvals.enqueue(username, tool_name, tool_args)
+        audit.record(username, tool_name, tool_args, risk, "pending_approval", pending.id)
+        return RouteResponse {
+            kind: "approval",
+            response: "Confirmation required: ${pending.reason} (approve or deny ${pending.id})",
+            tool: .Some(tool_name.clone()),
+            approval_id: .Some(pending.id),
+        }
+    }
+    let res: jarvis.tools.ToolResult = jarvis.tools.execute_tool(cfg, mut memory, mut reminders, tool_name, tool_args)
+    let msg: str = if res.message.is_empty() { "Done — $tool_name" } else { res.message }
+    audit.record(username, tool_name, tool_args, risk, res.status, source_label)
+    let _ = jarvis.speech.speak(msg, cfg.enable_tts)
+    RouteResponse {
+        kind: "tool",
+        response: msg,
+        tool: .Some(tool_name.clone()),
+        result_json: .Some(res.result_json),
+    }
+}
+
+/// Executes an explicitly approved tool action and logs the result to `ActionLog`.
+pub fn execute_approved(
+    cfg: jarvis.config.Config,
+    mut memory: jarvis.memory.MemoryStore,
+    mut reminders: Vec<jarvis.tools.PendingReminder>,
+    mut audit: jarvis.safety.ActionLog,
+    username: str,
+    pending: jarvis.safety.PendingApproval,
+) -> RouteResponse needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Process } {
+    let args_opt: Option<str> = if pending.args.is_empty() { .None } else { .Some(pending.args.clone()) }
+    let res: jarvis.tools.ToolResult = jarvis.tools.execute_tool(cfg, mut memory, mut reminders, pending.tool, args_opt)
+    let msg: str = if res.message.is_empty() { "Approved and executed ${pending.tool}." } else { res.message }
+    audit.record(username, pending.tool, args_opt, .ApprovalRequired, "approved:${res.status}", pending.id)
+    let _ = jarvis.speech.speak(msg, cfg.enable_tts)
+    RouteResponse {
+        kind: "tool",
+        response: msg,
+        tool: .Some(pending.tool.clone()),
+        result_json: .Some(res.result_json),
+    }
+}
+
+/// Central message handler: instant fast-path -> LLM fallback chain -> safety gate -> tool execution -> audit log.
+pub fn handle_message(
+    cfg: jarvis.config.Config,
+    mut memory: jarvis.memory.MemoryStore,
+    mut dc: jarvis.llm.DecisionCache,
+    mut reminders: Vec<jarvis.tools.PendingReminder>,
+    mut approvals: jarvis.safety.ApprovalStore,
+    mut audit: jarvis.safety.ActionLog,
+    username: str,
+    message: str,
+    session_id: str,
+    mode: str = "general",
+    speak_reply: bool = false,
+) -> RouteResponse needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Stdio } {
+    let history: Vec<jarvis.memory.ShortTermEntry> = memory.get_short_term(session_id, 10)
+
+    // 1. Instant local fast-path (OpenUltron-style ~0.01s deterministic commands, zero LLM cost).
+    if cfg.instant_commands {
+        if jarvis.tools.quick_tool_match(message) is .Some((tname, targs)) {
+            if is_instant_eligible(tname) {
+                let res: RouteResponse = run_or_gate_tool(
+                    cfg, mut memory, mut reminders, mut approvals, mut audit,
+                    username, tname, targs, "instant",
+                )
+                if speak_reply && !cfg.enable_tts {
+                    let _ = jarvis.speech.speak(res.response, true)
+                }
+                return res
+            }
+        }
+    }
+
+    // 2. Inject specialist mode directive when active (buddy / coding / video / social).
+    let directive: str = jarvis.llm.mode_directive(mode)
+    let llm_prompt: str = if directive.is_empty() {
+        message.clone()
+    } else {
+        "${directive}\n\n${message}"
+    }
+
+    // 3. LLM decision across configured provider fallback chain (Gemini -> Claude -> OpenAI-compat -> Ollama).
+    let decision: jarvis.llm.Decision = jarvis.llm.decide(cfg, mut dc, history, llm_prompt, session_id)
+    let out: RouteResponse = match decision {
+        .Tool { tool, args } => run_or_gate_tool(
+            cfg, mut memory, mut reminders, mut approvals, mut audit,
+            username, tool, args, "llm",
+        ),
+        .Chat { response } => RouteResponse {
+            kind: "chat",
+            response: if response.is_empty() { "I'm not sure how to help with that." } else { response },
+        },
+    }
+    if speak_reply && (out.kind == "chat" || !cfg.enable_tts) {
+        let _ = jarvis.speech.speak(out.response, true)
+    }
+    out
+}

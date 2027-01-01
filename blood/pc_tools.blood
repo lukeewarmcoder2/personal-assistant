@@ -1,0 +1,297 @@
+namespace jarvis.pc_tools
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+priv fn simple_json(status: str, message: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"status\":")
+    push_json_str(mut out, status)
+    out.push_str(",\"message\":")
+    push_json_str(mut out, message)
+    out.push_str("}")
+    out.to_str() ?? "{}"
+}
+
+priv fn parse_meminfo_kb(text: str, key: str) -> Option<u64> {
+    let lines: Vec<str> = text.lines()
+    for i in 0..lines.len() {
+        let line: str = lines[i]
+        if line.starts_with(key) {
+            let parts: Vec<str> = line.split(" ")
+            for j in 0..parts.len() {
+                let p: str = parts[j].trim()
+                if !p.is_empty() && p != key && p != "kB" {
+                    if (try std.num.parse_u64(p)).ok() is .Some(n) {
+                        return .Some(n)
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn format_gib_from_kb(kb: u64) -> str {
+    let tenths: u64 = (kb * 10) / 1_048_576
+    let whole: u64 = tenths / 10
+    let frac: u64 = tenths % 10
+    "${whole}.${frac} GiB"
+}
+
+priv fn format_uptime_human(total_secs: u64) -> str {
+    let days: u64 = total_secs / 86400
+    let rem1: u64 = total_secs % 86400
+    let hours: u64 = rem1 / 3600
+    let rem2: u64 = rem1 % 3600
+    let mins: u64 = rem2 / 60
+    if days > 0 {
+        "${days}d ${hours}h ${mins}m"
+    } else if hours > 0 {
+        "${hours}h ${mins}m"
+    } else {
+        "${mins}m"
+    }
+}
+
+/// Parses `df -P -h /` output handling both 6-column host rows and 5-column blank-filesystem sandbox rows.
+pub fn parse_df_output(raw: str) -> str {
+    let lines: Vec<str> = raw.lines()
+    if lines.len() < 2 { return "unavailable" }
+    let normalized: str = lines[1].replace("\t", " ")
+    let cols: Vec<str> = normalized.split(" ")
+    let kept: Vec<str> = []
+    for i in 0..cols.len() {
+        let c: str = cols[i].trim()
+        if !c.is_empty() { kept.push(move c) }
+    }
+    if kept.len() >= 6 {
+        "${kept[2]} / ${kept[1]} (${kept[4]})"
+    } else if kept.len() == 5 {
+        "${kept[1]} / ${kept[0]} (${kept[3]})"
+    } else {
+        "unavailable"
+    }
+}
+
+/// Reads live Linux host stats (`/proc/loadavg`, `/proc/meminfo`, `/proc/uptime`, `df -P -h /`).
+pub fn system_status() -> (str, str) needs { std.sys.Fs, std.sys.Process } {
+    let load_str: str = match (try std.sys.Fs.read_text("/proc/loadavg")).ok() {
+        .Some(raw) => {
+            let parts: Vec<str> = raw.trim().split(" ")
+            if parts.len() >= 3 { "${parts[0]} ${parts[1]} ${parts[2]}" } else { raw.trim().clone() }
+        },
+        .None => "unavailable",
+    }
+
+    let ram_str: str = match (try std.sys.Fs.read_text("/proc/meminfo")).ok() {
+        .Some(raw) => {
+            let total_opt: Option<u64> = parse_meminfo_kb(raw, "MemTotal:")
+            let avail_opt: Option<u64> = parse_meminfo_kb(raw, "MemAvailable:")
+            if total_opt is .Some(total) && avail_opt is .Some(avail) && total > 0 {
+                let used: u64 = if total >= avail { total - avail } else { 0 }
+                let pct: u64 = (used * 100) / total
+                "${format_gib_from_kb(used)} / ${format_gib_from_kb(total)} (${pct}%)"
+            } else {
+                "unavailable"
+            }
+        },
+        .None => "unavailable",
+    }
+
+    let uptime_str: str = match (try std.sys.Fs.read_text("/proc/uptime")).ok() {
+        .Some(raw) => {
+            let parts: Vec<str> = raw.trim().split(" ")
+            if parts.len() > 0 {
+                let sec_part: Vec<str> = parts[0].split(".")
+                match (try std.num.parse_u64(sec_part[0])).ok() {
+                    .Some(secs) => format_uptime_human(secs),
+                    .None => "unavailable",
+                }
+            } else {
+                "unavailable"
+            }
+        },
+        .None => "unavailable",
+    }
+
+    let disk_str: str = {
+        let cmd: std.sys.Command = std.sys.Command {
+            program: "df",
+            args: ["-P", "-h", "/"],
+            cwd: "",
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Null,
+            timeout_ns: 3_000_000_000,
+        }
+        match (try std.sys.Process.run(cmd)).ok() {
+            .Some(out) => parse_df_output(out.stdout),
+            .None => "unavailable",
+        }
+    }
+
+    let msg: str = "System Status — Load: ${load_str} | RAM: ${ram_str} | Disk /: ${disk_str} | Uptime: ${uptime_str}"
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{\"status\":\"ok\",\"message\":")
+    push_json_str(mut out, msg)
+    out.push_str(",\"data\":{\"load\":")
+    push_json_str(mut out, load_str)
+    out.push_str(",\"ram\":")
+    push_json_str(mut out, ram_str)
+    out.push_str(",\"disk\":")
+    push_json_str(mut out, disk_str)
+    out.push_str(",\"uptime\":")
+    push_json_str(mut out, uptime_str)
+    out.push_str("}}")
+    (msg, out.to_str() ?? "{}")
+}
+
+/// Reads the local clipboard using `wl-paste` or `xclip`, redacting secrets and wrapping as untrusted.
+pub fn clipboard_read() -> (str, str, str) needs { std.sys.Process } {
+    let cmds: [std.sys.Command; 2] = [
+        std.sys.Command {
+            program: "wl-paste",
+            args: ["--no-newline"],
+            cwd: "",
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Null,
+            timeout_ns: 3_000_000_000,
+        },
+        std.sys.Command {
+            program: "xclip",
+            args: ["-o", "-selection", "clipboard"],
+            cwd: "",
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Null,
+            timeout_ns: 3_000_000_000,
+        },
+    ]
+    for i in 0..2 {
+        let cmd: std.sys.Command = cmds[i].clone()
+        if (try std.sys.Process.run(cmd)).ok() is .Some(out) {
+            let raw: str = out.stdout
+            let trimmed: str = if raw.len() > 2000 { raw[0..2000].clone() } else { raw }
+            let redacted: str = jarvis.safety.redact(trimmed)
+            let msg: str = if redacted.is_empty() {
+                "Clipboard is empty."
+            } else {
+                "Clipboard: ${redacted}"
+            }
+            return ("ok", msg.clone(), simple_json("ok", msg))
+        }
+    }
+    let err_msg: str = "Clipboard unavailable (install wl-paste or xclip)."
+    ("needs_setup", err_msg.clone(), simple_json("needs_setup", err_msg))
+}
+
+/// Safe integer volume control on Linux via `wpctl` (`get`, `mute`, `unmute`, `up`, `down`, or `0..=100`).
+pub fn volume_control(action_opt: Option<str>) -> (str, str, str) needs { std.sys.Process } {
+    let raw_action: str = match action_opt {
+        .Some(a) => std.text.ascii_lower_str(a.trim()),
+        .None => "get",
+    }
+    let args: Vec<str> = match raw_action {
+        "mute" => ["set-mute", "@DEFAULT_AUDIO_SINK@", "1"],
+        "unmute" => ["set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+        "toggle" => ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+        "up" => ["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"],
+        "down" => ["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"],
+        "get" | "" => ["get-volume", "@DEFAULT_AUDIO_SINK@"],
+        _ => match (try std.num.parse_u64(raw_action.replace("%", ""))).ok() {
+            .Some(pct) if pct <= 100 => ["set-volume", "@DEFAULT_AUDIO_SINK@", "${pct}%"],
+            _ => {
+                let m: str = "Invalid volume action '$raw_action'. Use get, mute, unmute, up, down, or 0-100."
+                return ("error", m.clone(), simple_json("error", m))
+            },
+        },
+    }
+    let cmd: std.sys.Command = std.sys.Command {
+        program: "wpctl",
+        args,
+        cwd: "",
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Null,
+        timeout_ns: 3_000_000_000,
+    }
+    match (try std.sys.Process.run(cmd)).ok() {
+        .Some(out) => {
+            let stdout_clean: str = out.stdout.trim().clone()
+            let msg: str = if stdout_clean.is_empty() {
+                "Volume updated: $raw_action"
+            } else {
+                stdout_clean
+            }
+            ("ok", msg.clone(), simple_json("ok", msg))
+        },
+        .None => {
+            let msg: str = "Volume control unavailable (requires WirePlumber wpctl)."
+            ("needs_setup", msg.clone(), simple_json("needs_setup", msg))
+        },
+    }
+}
+
+/// Resolves allowlisted desktop app names to safe Linux binary candidates (no arbitrary shell).
+pub fn resolve_app_candidates(name_lower: str) -> Option<Vec<str>> {
+    match name_lower {
+        "calculator" | "calc" => .Some(["gnome-calculator", "kcalc", "galculator"]),
+        "terminal" | "console" => .Some(["kitty", "alacritty", "wezterm", "gnome-terminal", "konsole", "xterm"]),
+        "files" | "file manager" | "explorer" => .Some(["nautilus", "dolphin", "thunar", "pcmanfm"]),
+        "browser" => .Some(["xdg-open"]),
+        "vscode" | "code" | "vs code" => .Some(["code"]),
+        "editor" | "text editor" => .Some(["gnome-text-editor", "kate", "gedit", "mousepad"]),
+        "settings" => .Some(["gnome-control-center", "systemsettings"]),
+        _ => .None,
+    }
+}
+
+pub fn open_app(name_opt: Option<str>) -> (str, str, str) needs { std.sys.Process } {
+    let .Some(name_raw) = name_opt else {
+        let m: str = "Missing application name."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    let name: str = std.text.ascii_lower_str(name_raw.trim())
+    let .Some(candidates) = resolve_app_candidates(name) else {
+        let m: str = "App '$name_raw' is not in the safe allowlist (calculator, terminal, files, browser, vscode, editor, settings)."
+        return ("error", m.clone(), simple_json("error", m))
+    }
+    for i in 0..candidates.len() {
+        let prog: str = candidates[i]
+        let args: Vec<str> = if prog == "xdg-open" { ["https://www.google.com"] } else { [] }
+        let cmd: std.sys.Command = std.sys.Command {
+            program: prog.clone(),
+            args,
+            cwd: "",
+            stdout: std.sys.Stream.Null,
+            stderr: std.sys.Stream.Null,
+            timeout_ns: 3_000_000_000,
+        }
+        let run_opt: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        if run_opt.is_some() {
+            let m: str = "Opened $name ($prog)."
+            return ("ok", m.clone(), simple_json("ok", m))
+        }
+    }
+    let m: str = "Could not launch '$name' (no matching desktop binary installed)."
+    ("needs_setup", m.clone(), simple_json("needs_setup", m))
+}
+
+/// Locks the current Linux session (always gated behind explicit approval in router).
+pub fn lock_screen() -> (str, str, str) needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.Command {
+        program: "loginctl",
+        args: ["lock-session"],
+        cwd: "",
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        timeout_ns: 5_000_000_000,
+    }
+    let run_opt: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if run_opt.is_some() {
+        let m: str = "Screen locked."
+        ("ok", m.clone(), simple_json("ok", m))
+    } else {
+        let m: str = "Could not lock screen (loginctl lock-session failed)."
+        ("error", m.clone(), simple_json("error", m))
+    }
+}
